@@ -1,11 +1,12 @@
 {
   "expo": {
-    "name": "tideline",
+    "name": "TideLine",
     "slug": "tideline",
+    "scheme": "tideline",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
     },
@@ -20,6 +21,22 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "TideLine uses your GPS location to tag catches and fishing spots even when offline."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TideLine saves catch photos to your offline logbook.",
+          "cameraPermission": "TideLine uses your camera to photograph catches on the boat or beach."
+        }
+      ]
+    ]
   }
 }
