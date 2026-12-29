@@ -104,3 +104,44 @@ export function formatCoords(lat?: number, lon?: number): string {
   if (lat === undefined || lon === undefined) return 'No GPS';
   return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
 }
+
+/**
+ * Computes nautical-mile distance and compass bearing from (lat1, lon1) to (lat2, lon2).
+ */
+export function getDistanceAndBearing(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): { distanceNm: number; distanceMiles: number; bearingDeg: number; compass: string } {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+
+  const rNm = 3440.065;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const rawNm = rNm * c;
+  const distanceNm = Number(rawNm.toFixed(distanceNmPrecision(rawNm)));
+  const distanceMiles = rawNm * 1.15078;
+
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  const bearingDeg = Math.round((toDeg(Math.atan2(y, x)) + 360) % 360);
+  const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const compass = dirs[Math.round(bearingDeg / 22.5) % 16];
+
+  return { distanceNm, distanceMiles, bearingDeg, compass };
+}
+
+function distanceNmPrecision(nm: number): number {
+  return nm < 10 ? 1 : 0;
+}

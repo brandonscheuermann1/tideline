@@ -21,9 +21,11 @@ interface FishingContextValue {
   preselectedSpotId: string | null;
   setPreselectedSpotId: (id: string | null) => void;
   addCatch: (entry: Omit<CatchEntry, 'id'>) => Promise<CatchEntry>;
+  updateCatch: (id: string, updates: Partial<Omit<CatchEntry, 'id'>>) => Promise<void>;
   deleteCatch: (id: string) => Promise<void>;
   addSpot: (spot: Omit<FishingSpot, 'id' | 'createdAt'>) => Promise<FishingSpot>;
   renameSpot: (id: string, name: string) => Promise<void>;
+  updateSpot: (id: string, updates: Partial<Pick<FishingSpot, 'name' | 'category'>>) => Promise<void>;
   deleteSpot: (id: string) => Promise<void>;
   addConditionLog: (log: Omit<ConditionsLog, 'id'>) => Promise<ConditionsLog>;
   deleteConditionLog: (id: string) => Promise<void>;
@@ -71,6 +73,17 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const updateCatch = useCallback(
+    async (id: string, updates: Partial<Omit<CatchEntry, 'id'>>) => {
+      setCatches((prev) => {
+        const updated = prev.map((c) => (c.id === id ? { ...c, ...updates } : c));
+        saveCatches(updated).catch(console.warn);
+        return updated;
+      });
+    },
+    []
+  );
+
   const deleteCatch = useCallback(async (id: string) => {
     setCatches((prev) => {
       const updated = prev.filter((c) => c.id !== id);
@@ -102,6 +115,17 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
       return updated;
     });
   }, []);
+
+  const updateSpot = useCallback(
+    async (id: string, updates: Partial<Pick<FishingSpot, 'name' | 'category'>>) => {
+      setSpots((prev) => {
+        const updated = prev.map((s) => (s.id === id ? { ...s, ...updates } : s));
+        saveSpots(updated).catch(console.warn);
+        return updated;
+      });
+    },
+    []
+  );
 
   const deleteSpot = useCallback(async (id: string) => {
     setSpots((prev) => {
@@ -162,9 +186,11 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
       preselectedSpotId,
       setPreselectedSpotId,
       addCatch,
+      updateCatch,
       deleteCatch,
       addSpot,
       renameSpot,
+      updateSpot,
       deleteSpot,
       addConditionLog,
       deleteConditionLog,
@@ -179,9 +205,11 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       preselectedSpotId,
       addCatch,
+      updateCatch,
       deleteCatch,
       addSpot,
       renameSpot,
+      updateSpot,
       deleteSpot,
       addConditionLog,
       deleteConditionLog,

@@ -1,6 +1,6 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Directory, File, Paths } from 'expo-file-system';
 import { CatchEntry, ConditionsLog, FishingSpot } from '../types/fishing';
+import { kvStore } from './kvStore';
+export { persistCatchPhoto } from './photoPersist';
 
 const KEYS = {
   CATCHES: 'tideline:catches:v1',
@@ -13,114 +13,6 @@ export function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * Copies a temporary camera/gallery photo into persistent document storage
- * so catch photos remain available offline across app restarts.
- */
-export async function persistCatchPhoto(tempUri: string): Promise<string> {
-  try {
-    const photosDir = new Directory(Paths.document, 'catch-photos');
-    if (!photosDir.exists) {
-      photosDir.create({ intermediates: true, idempotent: true });
-    }
-    const extMatch = tempUri.match(/\.(jpg|jpeg|png|heic|webp)$/i);
-    const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-    const destFile = new File(photosDir, `catch_${Date.now()}.${ext}`);
-    const sourceFile = new File(tempUri);
-    sourceFile.copy(destFile);
-    return destFile.uri;
-  } catch {
-    return tempUri;
-  }
-}
-
-const SEED_SPOTS: FishingSpot[] = [
-  {
-    id: 'spot_demo_1',
-    name: 'North Jetty Point',
-    waterType: 'Ocean / Surf',
-    latitude: 40.4468,
-    longitude: -73.9812,
-    structure: 'Rock jetty & sandbar drop-off',
-    notes: 'Best on first 2 hours of outgoing tide.',
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: 'spot_demo_2',
-    name: 'Cedar Creek Marsh',
-    waterType: 'Bay / Inshore',
-    latitude: 40.4615,
-    longitude: -74.0124,
-    structure: 'Spartina grass edge & oyster bed',
-    notes: 'Topwater bite at dawn, paddle tails on high slack.',
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-];
-
-const SEED_CATCHES: CatchEntry[] = [
-  {
-    id: 'catch_demo_1',
-    species: 'Striped Bass',
-    weightLbs: 14.5,
-    lengthIn: 33,
-    lureOrBait: 'Bucktail Jig',
-    spotId: 'spot_demo_1',
-    spotName: 'North Jetty Point',
-    latitude: 40.4468,
-    longitude: -73.9812,
-    notes: 'Hit right along the current seam.',
-    conditions: {
-      tideState: 'Outgoing',
-      waterClarity: 'Clear',
-      waterTempF: 58,
-      windSpeedMph: 9,
-      windDir: 'NW',
-      weather: 'Partly Cloudy',
-    },
-    caughtAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    released: true,
-  },
-  {
-    id: 'catch_demo_2',
-    species: 'Redfish',
-    weightLbs: 7.2,
-    lengthIn: 25.5,
-    lureOrBait: 'Soft Plastic Paddle Tail',
-    spotId: 'spot_demo_2',
-    spotName: 'Cedar Creek Marsh',
-    latitude: 40.4615,
-    longitude: -74.0124,
-    notes: 'Tailing in 2ft of water near oyster bar.',
-    conditions: {
-      tideState: 'Incoming',
-      waterClarity: 'Stained',
-      waterTempF: 64,
-      windSpeedMph: 6,
-      windDir: 'SE',
-      weather: 'Sunny',
-    },
-    caughtAt: new Date(Date.now() - 86400000).toISOString(),
-    released: true,
-  },
-];
-
-const SEED_CONDITIONS: ConditionsLog[] = [
-  {
-    id: 'cond_demo_1',
-    spotId: 'spot_demo_1',
-    spotName: 'North Jetty Point',
-    tideState: 'Outgoing',
-    waterClarity: 'Clear',
-    waterTempF: 58,
-    airTempF: 62,
-    windSpeedMph: 9,
-    windDir: 'NW',
-    weather: 'Partly Cloudy',
-    notes: 'Clean green water, baitfish schooling near rocks.',
-    loggedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-];
-
 export interface LoadedFishingData {
   catches: CatchEntry[];
   spots: FishingSpot[];
@@ -128,22 +20,22 @@ export interface LoadedFishingData {
 }
 
 export async function loadAllFishingData(): Promise<LoadedFishingData> {
-  const initialized = await AsyncStorage.getItem(KEYS.INITIALIZED);
+  const initialized = await kvStore.getItem(KEYS.INITIALIZED);
   if (!initialized) {
-    await AsyncStorage.multiSet([
-      [KEYS.CATCHES, JSON.stringify(SEED_CATCHES)],
-      [KEYS.SPOTS, JSON.stringify(SEED_SPOTS)],
-      [KEYS.CONDITIONS, JSON.stringify(SEED_CONDITIONS)],
+    await kvStore.multiSet([
+      [KEYS.CATCHES, JSON.stringify([])],
+      [KEYS.SPOTS, JSON.stringify([])],
+      [KEYS.CONDITIONS, JSON.stringify([])],
       [KEYS.INITIALIZED, '1'],
     ]);
     return {
-      catches: SEED_CATCHES,
-      spots: SEED_SPOTS,
-      conditions: SEED_CONDITIONS,
+      catches: [],
+      spots: [],
+      conditions: [],
     };
   }
 
-  const [catchesRaw, spotsRaw, condsRaw] = await AsyncStorage.multiGet([
+  const [catchesRaw, spotsRaw, condsRaw] = await kvStore.multiGet([
     KEYS.CATCHES,
     KEYS.SPOTS,
     KEYS.CONDITIONS,
@@ -157,15 +49,15 @@ export async function loadAllFishingData(): Promise<LoadedFishingData> {
 }
 
 export async function saveCatches(catches: CatchEntry[]): Promise<void> {
-  await AsyncStorage.setItem(KEYS.CATCHES, JSON.stringify(catches));
+  await kvStore.setItem(KEYS.CATCHES, JSON.stringify(catches));
 }
 
 export async function saveSpots(spots: FishingSpot[]): Promise<void> {
-  await AsyncStorage.setItem(KEYS.SPOTS, JSON.stringify(spots));
+  await kvStore.setItem(KEYS.SPOTS, JSON.stringify(spots));
 }
 
 export async function saveConditions(conditions: ConditionsLog[]): Promise<void> {
-  await AsyncStorage.setItem(KEYS.CONDITIONS, JSON.stringify(conditions));
+  await kvStore.setItem(KEYS.CONDITIONS, JSON.stringify(conditions));
 }
 
 export async function clearDemoData(current?: LoadedFishingData): Promise<LoadedFishingData> {
@@ -175,7 +67,7 @@ export async function clearDemoData(current?: LoadedFishingData): Promise<Loaded
     spots: source.spots.filter((s) => !s.id.startsWith('spot_demo_')),
     conditions: source.conditions.filter((c) => !c.id.startsWith('cond_demo_')),
   };
-  await AsyncStorage.multiSet([
+  await kvStore.multiSet([
     [KEYS.CATCHES, JSON.stringify(next.catches)],
     [KEYS.SPOTS, JSON.stringify(next.spots)],
     [KEYS.CONDITIONS, JSON.stringify(next.conditions)],

@@ -20,7 +20,13 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "TideLine",
+      "shortName": "TideLine",
+      "themeColor": "#091521",
+      "backgroundColor": "#091521"
     },
     "plugins": [
       "expo-router",

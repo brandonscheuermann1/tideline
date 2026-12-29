@@ -1,5 +1,4 @@
-import { Region } from 'react-native-maps';
-import { LIS_BOUNDS } from './lisContours';
+import { LIS_BOUNDS, Region } from './lisContours';
 
 export type HazardKind = 'wreck' | 'rock' | 'obstruction';
 

@@ -39,6 +39,50 @@ import {
   WeatherCondition,
 } from '../../types/fishing';
 
+interface WebAlertButton {
+  text: string;
+  style?: 'cancel' | 'default' | 'destructive';
+  onPress?: () => void;
+}
+
+interface WebAlertState {
+  title: string;
+  message: string;
+  buttons: WebAlertButton[];
+}
+
+async function persistWebPhoto(uri: string, base64?: string | null): Promise<string> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return uri;
+  }
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 1080;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || 1) * scale));
+        const height = Math.max(1, Math.round((img.height || 1) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('No 2d context'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.onerror = () => reject(new Error('Image load failed'));
+      img.src = uri;
+    });
+    return dataUrl;
+  } catch {
+    return base64 ? `data:image/jpeg;base64,${base64}` : uri;
+  }
+}
+
 interface PickerModalProps {
   visible: boolean;
   title: string;
@@ -80,7 +124,12 @@ function SearchablePickerModal({
         style={styles.modalOverlay}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.pickerSheet}>
+        <View
+          style={[
+            styles.pickerSheet,
+            Platform.OS === 'web' && styles.webModalSheet,
+          ]}
+        >
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>{title}</Text>
             <Pressable onPress={onClose} hitSlop={8}>
@@ -152,6 +201,7 @@ function SearchablePickerModal({
 
 export default function LogCatchScreen() {
   const {
+    catches,
     spots,
     addCatch,
     recentLures,
@@ -185,7 +235,20 @@ export default function LogCatchScreen() {
   const [windText, setWindText] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [webAlert, setWebAlert] = useState<WebAlertState | null>(null);
   const moonPhaseLabel = useMemo(() => getMoonPhase(), []);
+
+  const showAlert = (title: string, message: string, buttons?: WebAlertButton[]) => {
+    if (Platform.OS === 'web') {
+      setWebAlert({
+        title,
+        message,
+        buttons: buttons ?? [{ text: 'OK', style: 'default' }],
+      });
+    } else {
+      Alert.alert(title, message, buttons);
+    }
+  };
 
   useEffect(() => {
     if (preselectedSpotId) {
@@ -217,6 +280,31 @@ export default function LogCatchScreen() {
     [spots, selectedSpotId]
   );
 
+  const lastCatch = catches[0];
+  const canRepeatLast = Boolean(
+    lastCatch &&
+      (lastCatch.lureOrBait ||
+        lastCatch.spotId ||
+        (lastCatch.latitude !== undefined && lastCatch.longitude !== undefined))
+  );
+
+  const handleRepeatLast = () => {
+    if (!lastCatch) return;
+    if (lastCatch.lureOrBait) {
+      setLureOrBait(lastCatch.lureOrBait);
+    }
+    if (lastCatch.spotId) {
+      const matched = spots.find((s) => s.id === lastCatch.spotId);
+      setSelectedSpotId(matched ? matched.id : undefined);
+      if (matched) {
+        setCoords({ latitude: matched.latitude, longitude: matched.longitude });
+      }
+    }
+    if (lastCatch.latitude !== undefined && lastCatch.longitude !== undefined) {
+      setCoords({ latitude: lastCatch.latitude, longitude: lastCatch.longitude });
+    }
+  };
+
   const extraDetailsCount = useMemo(() => {
     let count = 0;
     if (weightText.trim() || lengthText.trim()) count += 1;
@@ -245,7 +333,7 @@ export default function LogCatchScreen() {
     const { fix, error } = await getCurrentGpsFix();
     setGpsLoading(false);
     if (error || !fix) {
-      Alert.alert('GPS Unavailable', error ?? 'Could not get GPS fix.');
+      showAlert('GPS Unavailable', error ?? 'Could not get GPS fix.');
       return;
     }
     setCoords({ latitude: fix.latitude, longitude: fix.longitude });
@@ -256,39 +344,49 @@ export default function LogCatchScreen() {
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
-          Alert.alert('Camera Permission', 'Allow camera access to snap catch photos.');
+          showAlert('Camera Permission', 'Allow camera access to snap catch photos.');
           return;
         }
         const res = await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
           quality: 0.75,
           allowsEditing: true,
+          base64: Platform.OS === 'web',
         });
         if (!res.canceled && res.assets[0]?.uri) {
-          setPhotoUri(await persistCatchPhoto(res.assets[0].uri));
+          const savedUri =
+            Platform.OS === 'web'
+              ? await persistWebPhoto(res.assets[0].uri, res.assets[0].base64)
+              : await persistCatchPhoto(res.assets[0].uri);
+          setPhotoUri(savedUri);
         }
       } else {
         const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!perm.granted) {
-          Alert.alert('Photos Permission', 'Allow photo library access to attach catch photos.');
+          showAlert('Photos Permission', 'Allow photo library access to attach catch photos.');
           return;
         }
         const res = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           quality: 0.75,
           allowsEditing: true,
+          base64: Platform.OS === 'web',
         });
         if (!res.canceled && res.assets[0]?.uri) {
-          setPhotoUri(await persistCatchPhoto(res.assets[0].uri));
+          const savedUri =
+            Platform.OS === 'web'
+              ? await persistWebPhoto(res.assets[0].uri, res.assets[0].base64)
+              : await persistCatchPhoto(res.assets[0].uri);
+          setPhotoUri(savedUri);
         }
       }
     } catch {
-      Alert.alert('Photo Error', 'Could not attach photo.');
+      showAlert('Photo Error', 'Could not attach photo.');
     }
   };
 
   const handlePhotoPress = () => {
-    Alert.alert('Catch Photo', 'Choose how to add a photo:', [
+    showAlert('Catch Photo', 'Choose how to add a photo:', [
       { text: 'Take Photo', onPress: () => launchImagePicker(true) },
       { text: 'Photo Library', onPress: () => launchImagePicker(false) },
       { text: 'Cancel', style: 'cancel' },
@@ -318,7 +416,7 @@ export default function LogCatchScreen() {
   const handleSave = async () => {
     const cleanSpecies = species.trim();
     if (!cleanSpecies) {
-      Alert.alert('Species Required', 'Pick or enter a fish species first.');
+      showAlert('Species Required', 'Pick or enter a fish species first.');
       return;
     }
 
@@ -364,19 +462,23 @@ export default function LogCatchScreen() {
       });
 
       resetForm();
-      Alert.alert('Catch Saved', `${cleanSpecies} logged with auto-stamped GPS, tide, wind & moon.`, [
-        { text: 'Log Another', style: 'cancel' },
-        { text: 'View Logbook', onPress: () => router.push('/(tabs)/catches') },
-      ]);
+      showAlert(
+        'Catch Saved',
+        `${cleanSpecies} logged with auto-stamped GPS, tide, wind & moon.`,
+        [
+          { text: 'Log Another', style: 'cancel' },
+          { text: 'View Logbook', onPress: () => router.push('/(tabs)/catches') },
+        ]
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <View style={styles.screen}>
+  const screenBody = (
+    <>
       {/* Minimalist Single-Screen Card */}
-      <View style={styles.mainContent}>
+      <View style={[styles.mainContent, Platform.OS === 'web' && styles.webCentered]}>
         {/* 1. Photo Hero Box */}
         <Pressable
           onPress={handlePhotoPress}
@@ -386,7 +488,10 @@ export default function LogCatchScreen() {
             <>
               <Image source={{ uri: photoUri }} style={styles.photoHeroImg} />
               <Pressable
-                onPress={() => setPhotoUri(undefined)}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  setPhotoUri(undefined);
+                }}
                 style={styles.removePhotoBtn}
                 hitSlop={8}
               >
@@ -416,7 +521,22 @@ export default function LogCatchScreen() {
           </View>
         </Pressable>
 
-        {/* 2. Species Picker */}
+        {/* 2. Repeat Last Lure & Spot Pill */}
+        {canRepeatLast && lastCatch && (
+          <Pressable
+            onPress={handleRepeatLast}
+            style={({ pressed }) => [styles.repeatLastPill, pressed && styles.pressed]}
+          >
+            <Ionicons name="repeat" size={15} color={Colors.primary} />
+            <Text style={styles.repeatLastText} numberOfLines={1}>
+              Same Lure & Spot
+              {lastCatch.lureOrBait ? ` • ${lastCatch.lureOrBait}` : ''}
+              {lastCatch.spotName ? ` @ ${lastCatch.spotName}` : ''}
+            </Text>
+          </Pressable>
+        )}
+
+        {/* 3. Species Picker */}
         <View style={styles.fieldCard}>
           <View style={styles.fieldHeader}>
             <Text style={styles.fieldLabel}>Species *</Text>
@@ -512,7 +632,7 @@ export default function LogCatchScreen() {
       </View>
 
       {/* 5. Anchored Save CTA */}
-      <View style={styles.footer}>
+      <View style={[styles.footer, Platform.OS === 'web' && styles.webCentered]}>
         <Pressable
           onPress={handleSave}
           disabled={saving}
@@ -566,7 +686,12 @@ export default function LogCatchScreen() {
           style={styles.modalOverlay}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.detailsSheet}>
+          <View
+            style={[
+              styles.detailsSheet,
+              Platform.OS === 'web' && styles.webModalSheet,
+            ]}
+          >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>More Catch Details</Text>
               <Pressable onPress={() => setDetailsOpen(false)} hitSlop={8}>
@@ -740,8 +865,68 @@ export default function LogCatchScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+
+      {Platform.OS === 'web' && (
+        <Modal
+          visible={webAlert !== null}
+          animationType="fade"
+          transparent
+          onRequestClose={() => setWebAlert(null)}
+        >
+          <Pressable
+            style={styles.webAlertOverlay}
+            onPress={() => setWebAlert(null)}
+          >
+            <Pressable style={styles.webAlertCard} onPress={() => {}}>
+              <Text style={styles.webAlertTitle}>{webAlert?.title}</Text>
+              <Text style={styles.webAlertMessage}>{webAlert?.message}</Text>
+              <View style={styles.webAlertActions}>
+                {webAlert?.buttons.map((btn, idx) => {
+                  const isCancel = btn.style === 'cancel';
+                  return (
+                    <Pressable
+                      key={`${btn.text}-${idx}`}
+                      onPress={() => {
+                        btn.onPress?.();
+                        setWebAlert(null);
+                      }}
+                      style={[
+                        styles.webAlertBtn,
+                        isCancel && styles.webAlertCancelBtn,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.webAlertBtnText,
+                          isCancel && styles.webAlertCancelText,
+                        ]}
+                      >
+                        {btn.text}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
+    </>
   );
+
+  if (Platform.OS === 'web') {
+    return (
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.webScreenContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        {screenBody}
+      </ScrollView>
+    );
+  }
+
+  return <View style={styles.screen}>{screenBody}</View>;
 }
 
 const styles = StyleSheet.create({
@@ -829,6 +1014,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     gap: 10,
+  },
+  repeatLastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.primary,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  repeatLastText: {
+    color: Colors.primary,
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
   },
   fieldHeader: {
     flexDirection: 'row',
@@ -1135,5 +1337,73 @@ const styles = StyleSheet.create({
     color: Colors.chipActiveText,
     fontSize: 15,
     fontWeight: '800',
+  },
+  webScreenContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  webCentered: {
+    maxWidth: 680,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  webModalSheet: {
+    maxWidth: 600,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  webAlertOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(4, 10, 16, 0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  webAlertCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 20,
+    gap: 12,
+  },
+  webAlertTitle: {
+    color: Colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  webAlertMessage: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  webAlertActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  webAlertBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  webAlertBtnText: {
+    color: Colors.chipActiveText,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  webAlertCancelBtn: {
+    backgroundColor: Colors.bg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  webAlertCancelText: {
+    color: Colors.textSecondary,
+    fontWeight: '700',
   },
 });

@@ -16,7 +16,11 @@ export default function TabsLayout() {
           fontWeight: '700',
           fontSize: 18,
         },
+        headerTitleAlign: 'center',
         headerShadowVisible: false,
+        sceneStyle: {
+          backgroundColor: Colors.bg,
+        },
         tabBarStyle: {
           backgroundColor: Colors.surface,
           borderTopColor: Colors.border,

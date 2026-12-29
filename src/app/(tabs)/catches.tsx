@@ -4,19 +4,31 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { ChipSelector } from '../../components/ChipSelector';
 import { buildCsvExport, buildJsonExport, useFishing } from '../../context/FishingContext';
 import { formatCoords } from '../../services/locationWeather';
 import { Colors } from '../../theme/colors';
-import { CatchEntry } from '../../types/fishing';
+import {
+  CatchEntry,
+  TIDE_STATES,
+  TideState,
+  WATER_CLARITIES,
+  WEATHER_CONDITIONS,
+  WaterClarity,
+  WeatherCondition,
+} from '../../types/fishing';
 
 function formatCatchDate(iso: string): string {
   const d = new Date(iso);
@@ -26,6 +38,26 @@ function formatCatchDate(iso: string): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+function downloadWebFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+interface WebAlertState {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  onConfirm?: () => void | Promise<void>;
 }
 
 interface TopCount {
@@ -56,9 +88,25 @@ function getTopCount(values: (string | undefined)[]): TopCount | null {
 }
 
 export default function CatchesScreen() {
-  const { catches, spots, conditions, deleteCatch, clearDemoData } = useFishing();
+  const { catches, spots, conditions, updateCatch, deleteCatch, clearDemoData } =
+    useFishing();
   const [query, setQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'photos'>('list');
   const [selectedCatch, setSelectedCatch] = useState<CatchEntry | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+
+  // Edit form fields
+  const [editSpecies, setEditSpecies] = useState('');
+  const [editWeight, setEditWeight] = useState('');
+  const [editLength, setEditLength] = useState('');
+  const [editLure, setEditLure] = useState('');
+  const [editReleased, setEditReleased] = useState(true);
+  const [editTide, setEditTide] = useState<TideState | undefined>(undefined);
+  const [editClarity, setEditClarity] = useState<WaterClarity | undefined>(undefined);
+  const [editWeather, setEditWeather] = useState<WeatherCondition | undefined>(undefined);
+  const [editNotes, setEditNotes] = useState('');
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [webAlert, setWebAlert] = useState<WebAlertState | null>(null);
 
   const stats = useMemo(() => {
     const speciesSet = new Set(catches.map((c) => c.species.trim().toLowerCase()));
@@ -103,13 +151,38 @@ export default function CatchesScreen() {
 
   const handleExportCsv = async () => {
     if (catches.length === 0) {
-      Alert.alert('Nothing to Export', 'Log at least one catch before exporting CSV.');
+      if (Platform.OS === 'web') {
+        setWebAlert({
+          title: 'Nothing to Export',
+          message: 'Log at least one catch before exporting CSV.',
+        });
+      } else {
+        Alert.alert('Nothing to Export', 'Log at least one catch before exporting CSV.');
+      }
+      return;
+    }
+    const csv = buildCsvExport(catches);
+    if (Platform.OS === 'web') {
+      try {
+        const dateSlug = new Date().toISOString().slice(0, 10);
+        const filename = `tideline-catches-${dateSlug}.csv`;
+        downloadWebFile(filename, csv, 'text/csv;charset=utf-8');
+        setWebAlert({
+          title: 'CSV Downloaded',
+          message: `Saved ${filename} (${catches.length} ${catches.length === 1 ? 'catch' : 'catches'}).`,
+        });
+      } catch {
+        setWebAlert({
+          title: 'Export Failed',
+          message: 'Unable to download CSV right now.',
+        });
+      }
       return;
     }
     try {
       await Share.share({
         title: 'TideLine Catches (CSV)',
-        message: buildCsvExport(catches),
+        message: csv,
       });
     } catch {
       Alert.alert('Export Failed', 'Unable to open the share sheet right now.');
@@ -118,13 +191,38 @@ export default function CatchesScreen() {
 
   const handleExportJson = async () => {
     if (catches.length === 0 && spots.length === 0 && conditions.length === 0) {
-      Alert.alert('Nothing to Export', 'Your logbook is currently empty.');
+      if (Platform.OS === 'web') {
+        setWebAlert({
+          title: 'Nothing to Export',
+          message: 'Your logbook is currently empty.',
+        });
+      } else {
+        Alert.alert('Nothing to Export', 'Your logbook is currently empty.');
+      }
+      return;
+    }
+    const json = buildJsonExport({ catches, spots, conditions });
+    if (Platform.OS === 'web') {
+      try {
+        const dateSlug = new Date().toISOString().slice(0, 10);
+        const filename = `tideline-backup-${dateSlug}.json`;
+        downloadWebFile(filename, json, 'application/json;charset=utf-8');
+        setWebAlert({
+          title: 'Backup Downloaded',
+          message: `Saved ${filename} with ${catches.length} catches and ${spots.length} spots.`,
+        });
+      } catch {
+        setWebAlert({
+          title: 'Export Failed',
+          message: 'Unable to download JSON backup right now.',
+        });
+      }
       return;
     }
     try {
       await Share.share({
         title: 'TideLine Backup (JSON)',
-        message: buildJsonExport({ catches, spots, conditions }),
+        message: json,
       });
     } catch {
       Alert.alert('Export Failed', 'Unable to open the share sheet right now.');
@@ -132,6 +230,23 @@ export default function CatchesScreen() {
   };
 
   const confirmClearDemo = () => {
+    const runClear = async () => {
+      await clearDemoData();
+      if (selectedCatch?.id.startsWith('catch_demo_')) {
+        setSelectedCatch(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      setWebAlert({
+        title: 'Clear Demo Data',
+        message:
+          'Remove all seeded demo catches, spots, and conditions? Your own logged entries will be kept.',
+        confirmLabel: 'Clear Demo',
+        destructive: true,
+        onConfirm: runClear,
+      });
+      return;
+    }
     Alert.alert(
       'Clear Demo Data',
       'Remove all seeded demo catches, spots, and conditions? Your own logged entries will be kept.',
@@ -140,27 +255,88 @@ export default function CatchesScreen() {
         {
           text: 'Clear Demo',
           style: 'destructive',
-          onPress: async () => {
-            await clearDemoData();
-            if (selectedCatch?.id.startsWith('catch_demo_')) {
-              setSelectedCatch(null);
-            }
-          },
+          onPress: runClear,
         },
       ]
     );
   };
 
+  const photoCatches = useMemo(
+    () => filtered.filter((c) => Boolean(c.photoUri)),
+    [filtered]
+  );
+
+  const openCatchModal = (item: CatchEntry) => {
+    setSelectedCatch(item);
+    setIsEditing(false);
+    setEditSpecies(item.species);
+    setEditWeight(item.weightLbs !== undefined ? String(item.weightLbs) : '');
+    setEditLength(item.lengthIn !== undefined ? String(item.lengthIn) : '');
+    setEditLure(item.lureOrBait ?? '');
+    setEditReleased(item.released ?? true);
+    setEditTide(item.conditions.tideState);
+    setEditClarity(item.conditions.waterClarity);
+    setEditWeather(item.conditions.weather);
+    setEditNotes(item.notes ?? '');
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selectedCatch) return;
+    const cleanSpecies = editSpecies.trim();
+    if (!cleanSpecies) {
+      if (Platform.OS === 'web') {
+        setWebAlert({
+          title: 'Species Required',
+          message: 'Enter a species name.',
+        });
+      } else {
+        Alert.alert('Species Required', 'Enter a species name.');
+      }
+      return;
+    }
+    const w = parseFloat(editWeight);
+    const l = parseFloat(editLength);
+    const nextConditions = {
+      ...selectedCatch.conditions,
+      tideState: editTide,
+      waterClarity: editClarity,
+      weather: editWeather,
+    };
+    const updates: Partial<Omit<CatchEntry, 'id'>> = {
+      species: cleanSpecies,
+      weightLbs: Number.isFinite(w) ? w : undefined,
+      lengthIn: Number.isFinite(l) ? l : undefined,
+      lureOrBait: editLure.trim() || undefined,
+      released: editReleased,
+      notes: editNotes.trim() || undefined,
+      conditions: nextConditions,
+    };
+    await updateCatch(selectedCatch.id, updates);
+    setSelectedCatch({ ...selectedCatch, ...updates });
+    setIsEditing(false);
+  };
+
   const confirmDelete = (item: CatchEntry) => {
+    const runDelete = async () => {
+      await deleteCatch(item.id);
+      if (selectedCatch?.id === item.id) setSelectedCatch(null);
+    };
+    if (Platform.OS === 'web') {
+      setWebAlert({
+        title: 'Delete Catch',
+        message: `Remove ${item.species} from your logbook?`,
+        confirmLabel: 'Delete',
+        destructive: true,
+        onConfirm: runDelete,
+      });
+      return;
+    }
     Alert.alert('Delete Catch', `Remove ${item.species} from your logbook?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          await deleteCatch(item.id);
-          if (selectedCatch?.id === item.id) setSelectedCatch(null);
-        },
+        onPress: runDelete,
       },
     ]);
   };
@@ -168,7 +344,7 @@ export default function CatchesScreen() {
   return (
     <View style={styles.container}>
       {/* Stats Row */}
-      <View style={styles.statsRow}>
+      <View style={[styles.statsRow, Platform.OS === 'web' && styles.webCentered]}>
         <View style={styles.statBox}>
           <Text style={styles.statValue}>{stats.total}</Text>
           <Text style={styles.statLabel}>Catches</Text>
@@ -183,27 +359,104 @@ export default function CatchesScreen() {
         </View>
       </View>
 
-      {/* Search */}
-      <View style={styles.searchWrap}>
-        <Ionicons name="search" size={18} color={Colors.textMuted} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search species, lure, spot..."
-          placeholderTextColor={Colors.textMuted}
-          value={query}
-          onChangeText={setQuery}
-        />
-        {query.length > 0 && (
-          <Pressable onPress={() => setQuery('')}>
-            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+      {/* Search + List/Photos Toggle */}
+      <View style={[styles.searchRow, Platform.OS === 'web' && styles.webCentered]}>
+        <View style={styles.searchWrap}>
+          <Ionicons name="search" size={18} color={Colors.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search species, lure, spot..."
+            placeholderTextColor={Colors.textMuted}
+            value={query}
+            onChangeText={setQuery}
+          />
+          {query.length > 0 && (
+            <Pressable onPress={() => setQuery('')}>
+              <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
+        <View style={styles.viewToggle}>
+          <Pressable
+            onPress={() => setViewMode('list')}
+            style={[styles.viewToggleBtn, viewMode === 'list' && styles.viewToggleBtnActive]}
+            accessibilityLabel="List View"
+          >
+            <Ionicons
+              name="list"
+              size={17}
+              color={viewMode === 'list' ? Colors.chipActiveText : Colors.textSecondary}
+            />
           </Pressable>
-        )}
+          <Pressable
+            onPress={() => setViewMode('photos')}
+            style={[styles.viewToggleBtn, viewMode === 'photos' && styles.viewToggleBtnActive]}
+            accessibilityLabel="Photo Grid"
+          >
+            <Ionicons
+              name="grid-outline"
+              size={16}
+              color={viewMode === 'photos' ? Colors.chipActiveText : Colors.textSecondary}
+            />
+          </Pressable>
+        </View>
+
+        <Pressable
+          onPress={() => setBackupModalOpen(true)}
+          style={({ pressed }) => [styles.backupIconBtn, pressed && styles.pressed]}
+          accessibilityLabel="Backup & Data"
+        >
+          <Ionicons name="cloud-download-outline" size={18} color={Colors.primary} />
+        </Pressable>
       </View>
 
-      <FlatList
-        data={filtered}
+      {viewMode === 'photos' ? (
+        <FlatList
+          key="photo-grid"
+          data={photoCatches}
+          numColumns={3}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={[
+            styles.photoGridContent,
+            Platform.OS === 'web' && styles.webCentered,
+          ]}
+          columnWrapperStyle={styles.photoGridRow}
+          ListEmptyComponent={
+            <View style={styles.emptyBox}>
+              <Ionicons name="images-outline" size={44} color={Colors.textMuted} />
+              <Text style={styles.emptyTitle}>No catch photos yet</Text>
+              <Text style={styles.emptySub}>
+                Snap a photo when logging a catch and it will appear here.
+              </Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => openCatchModal(item)}
+              style={({ pressed }) => [styles.photoTile, pressed && styles.pressed]}
+            >
+              <Image source={{ uri: item.photoUri }} style={styles.photoTileImg} />
+              <View style={styles.photoTileCaption}>
+                <Text style={styles.photoTileSpecies} numberOfLines={1}>
+                  {item.species}
+                </Text>
+                {item.weightLbs !== undefined && (
+                  <Text style={styles.photoTileWeight}>{item.weightLbs} lb</Text>
+                )}
+              </View>
+            </Pressable>
+          )}
+        />
+      ) : (
+        <FlatList
+          key="catch-list"
+          data={filtered}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          Platform.OS === 'web' && styles.webCentered,
+        ]}
         ListHeaderComponent={
           <View style={styles.listHeader}>
             {/* What's Working Insights Card */}
@@ -249,51 +502,6 @@ export default function CatchesScreen() {
                 </View>
               </View>
             )}
-
-            {/* Backup & Data Action Row */}
-            <View style={styles.backupRow}>
-              <Text style={styles.backupLabel}>Backup &amp; Data</Text>
-              <View style={styles.backupActions}>
-                <Pressable
-                  onPress={handleExportCsv}
-                  style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                >
-                  <Ionicons name="document-text-outline" size={14} color={Colors.primary} />
-                  <Text style={styles.actionBtnText}>Export CSV</Text>
-                </Pressable>
-                <Pressable
-                  onPress={handleExportJson}
-                  style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                >
-                  <Ionicons name="code-slash-outline" size={14} color={Colors.primary} />
-                  <Text style={styles.actionBtnText}>Export JSON</Text>
-                </Pressable>
-                <Pressable
-                  onPress={confirmClearDemo}
-                  disabled={!hasDemoData}
-                  style={({ pressed }) => [
-                    styles.actionBtn,
-                    styles.actionBtnDanger,
-                    !hasDemoData && styles.actionBtnDisabled,
-                    pressed && hasDemoData && styles.pressed,
-                  ]}
-                >
-                  <Ionicons
-                    name="trash-outline"
-                    size={14}
-                    color={hasDemoData ? Colors.danger : Colors.textMuted}
-                  />
-                  <Text
-                    style={[
-                      styles.actionBtnText,
-                      hasDemoData ? styles.actionBtnDangerText : styles.actionBtnDisabledText,
-                    ]}
-                  >
-                    Clear Demo
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
           </View>
         }
         ListEmptyComponent={
@@ -307,7 +515,7 @@ export default function CatchesScreen() {
         }
         renderItem={({ item }) => (
           <Pressable
-            onPress={() => setSelectedCatch(item)}
+            onPress={() => openCatchModal(item)}
             style={({ pressed }) => [styles.card, pressed && styles.pressed]}
           >
             {item.photoUri ? (
@@ -353,127 +561,375 @@ export default function CatchesScreen() {
           </Pressable>
         )}
       />
+      )}
 
-      {/* Detail Modal */}
+      {/* Detail & Edit Modal */}
       <Modal
         visible={selectedCatch !== null}
         animationType="slide"
         transparent
-        onRequestClose={() => setSelectedCatch(null)}
+        onRequestClose={() => {
+          setSelectedCatch(null);
+          setIsEditing(false);
+        }}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={[
+              styles.modalSheet,
+              Platform.OS === 'web' && styles.webModalSheet,
+            ]}
+          >
             {selectedCatch && (
-              <ScrollView contentContainerStyle={styles.modalContent}>
+              <ScrollView
+                contentContainerStyle={styles.modalContent}
+                keyboardShouldPersistTaps="handled"
+              >
                 <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>{selectedCatch.species}</Text>
-                  <Pressable onPress={() => setSelectedCatch(null)}>
-                    <Ionicons name="close" size={26} color={Colors.textSecondary} />
-                  </Pressable>
+                  <Text style={styles.modalTitle}>
+                    {isEditing ? 'Edit Catch' : selectedCatch.species}
+                  </Text>
+                  <View style={styles.modalHeaderActions}>
+                    {!isEditing && (
+                      <Pressable
+                        onPress={() => setIsEditing(true)}
+                        style={styles.editTriggerBtn}
+                      >
+                        <Ionicons name="create-outline" size={17} color={Colors.primary} />
+                        <Text style={styles.editTriggerText}>Edit</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() => {
+                        setSelectedCatch(null);
+                        setIsEditing(false);
+                      }}
+                    >
+                      <Ionicons name="close" size={26} color={Colors.textSecondary} />
+                    </Pressable>
+                  </View>
                 </View>
 
-                {selectedCatch.photoUri && (
-                  <Image
-                    source={{ uri: selectedCatch.photoUri }}
-                    style={styles.modalPhoto}
-                  />
-                )}
+                {isEditing ? (
+                  <View style={styles.editForm}>
+                    <Text style={styles.detailLabel}>Species *</Text>
+                    <TextInput
+                      style={styles.editInput}
+                      value={editSpecies}
+                      onChangeText={setEditSpecies}
+                      placeholder="Species"
+                      placeholderTextColor={Colors.textMuted}
+                    />
 
-                <Text style={styles.modalDate}>
-                  {formatCatchDate(selectedCatch.caughtAt)} •{' '}
-                  {selectedCatch.released ? 'Released' : 'Kept'}
-                </Text>
+                    <View style={styles.editRow}>
+                      <View style={styles.editHalf}>
+                        <Text style={styles.detailLabel}>Weight (lbs)</Text>
+                        <TextInput
+                          style={styles.editInput}
+                          value={editWeight}
+                          onChangeText={setEditWeight}
+                          placeholder="e.g. 10.5"
+                          placeholderTextColor={Colors.textMuted}
+                          keyboardType="decimal-pad"
+                        />
+                      </View>
+                      <View style={styles.editHalf}>
+                        <Text style={styles.detailLabel}>Length (in)</Text>
+                        <TextInput
+                          style={styles.editInput}
+                          value={editLength}
+                          onChangeText={setEditLength}
+                          placeholder="e.g. 28"
+                          placeholderTextColor={Colors.textMuted}
+                          keyboardType="decimal-pad"
+                        />
+                      </View>
+                    </View>
 
-                <View style={styles.detailGrid}>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Weight</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.weightLbs !== undefined
-                        ? `${selectedCatch.weightLbs} lb`
-                        : '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Length</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.lengthIn !== undefined
-                        ? `${selectedCatch.lengthIn} in`
-                        : '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
                     <Text style={styles.detailLabel}>Lure / Bait</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.lureOrBait || '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Spot / GPS</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.spotName ||
-                        formatCoords(selectedCatch.latitude, selectedCatch.longitude)}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
+                    <TextInput
+                      style={styles.editInput}
+                      value={editLure}
+                      onChangeText={setEditLure}
+                      placeholder="Lure or bait"
+                      placeholderTextColor={Colors.textMuted}
+                    />
+
+                    <View style={styles.editSwitchRow}>
+                      <Text style={styles.editSwitchLabel}>Catch &amp; Release</Text>
+                      <Switch
+                        value={editReleased}
+                        onValueChange={setEditReleased}
+                        trackColor={{ false: Colors.border, true: Colors.primaryDark }}
+                        thumbColor={editReleased ? Colors.primary : Colors.textSecondary}
+                      />
+                    </View>
+
                     <Text style={styles.detailLabel}>Tide</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.conditions.tideState || '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Water / Weather</Text>
-                    <Text style={styles.detailValue}>
-                      {[
-                        selectedCatch.conditions.waterClarity,
-                        selectedCatch.conditions.weather,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ') || '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Wind</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.conditions.windSpeedMph !== undefined
-                        ? `${selectedCatch.conditions.windSpeedMph} mph${selectedCatch.conditions.windDir ? ` ${selectedCatch.conditions.windDir}` : ''}`
-                        : '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Water Temp</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.conditions.waterTempF !== undefined
-                        ? `${selectedCatch.conditions.waterTempF}°F`
-                        : '—'}
-                    </Text>
-                  </View>
-                  <View style={styles.detailItem}>
-                    <Text style={styles.detailLabel}>Moon Phase</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedCatch.conditions.moonPhase || '—'}
-                    </Text>
-                  </View>
-                </View>
+                    <ChipSelector
+                      options={TIDE_STATES}
+                      selected={editTide}
+                      onSelect={(v) => setEditTide(editTide === v ? undefined : v)}
+                    />
 
-                {selectedCatch.notes && (
-                  <View style={styles.notesBox}>
+                    <Text style={styles.detailLabel}>Water Clarity</Text>
+                    <ChipSelector
+                      options={WATER_CLARITIES}
+                      selected={editClarity}
+                      onSelect={(v) => setEditClarity(editClarity === v ? undefined : v)}
+                    />
+
+                    <Text style={styles.detailLabel}>Weather</Text>
+                    <ChipSelector
+                      options={WEATHER_CONDITIONS}
+                      selected={editWeather}
+                      onSelect={(v) => setEditWeather(editWeather === v ? undefined : v)}
+                    />
+
                     <Text style={styles.detailLabel}>Notes</Text>
-                    <Text style={styles.notesText}>{selectedCatch.notes}</Text>
-                  </View>
-                )}
+                    <TextInput
+                      style={[styles.editInput, styles.editNotesInput]}
+                      value={editNotes}
+                      onChangeText={setEditNotes}
+                      placeholder="Notes..."
+                      placeholderTextColor={Colors.textMuted}
+                      multiline
+                    />
 
-                <Pressable
-                  onPress={() => confirmDelete(selectedCatch)}
-                  style={styles.deleteBtn}
-                >
-                  <Ionicons name="trash-outline" size={18} color={Colors.danger} />
-                  <Text style={styles.deleteBtnText}>Delete Catch</Text>
-                </Pressable>
+                    <View style={styles.editBtnRow}>
+                      <Pressable
+                        onPress={() => setIsEditing(false)}
+                        style={styles.editCancelBtn}
+                      >
+                        <Text style={styles.editCancelText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable onPress={handleSaveEdit} style={styles.editSaveBtn}>
+                        <Text style={styles.editSaveText}>Save Changes</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    {selectedCatch.photoUri && (
+                      <Image
+                        source={{ uri: selectedCatch.photoUri }}
+                        style={styles.modalPhoto}
+                      />
+                    )}
+
+                    <Text style={styles.modalDate}>
+                      {formatCatchDate(selectedCatch.caughtAt)} •{' '}
+                      {selectedCatch.released ? 'Released' : 'Kept'}
+                    </Text>
+
+                    <View style={styles.detailGrid}>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Weight</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.weightLbs !== undefined
+                            ? `${selectedCatch.weightLbs} lb`
+                            : '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Length</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.lengthIn !== undefined
+                            ? `${selectedCatch.lengthIn} in`
+                            : '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Lure / Bait</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.lureOrBait || '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Spot / GPS</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.spotName ||
+                            formatCoords(selectedCatch.latitude, selectedCatch.longitude)}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Tide</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.conditions.tideState || '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Water / Weather</Text>
+                        <Text style={styles.detailValue}>
+                          {[
+                            selectedCatch.conditions.waterClarity,
+                            selectedCatch.conditions.weather,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ') || '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Wind</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.conditions.windSpeedMph !== undefined
+                            ? `${selectedCatch.conditions.windSpeedMph} mph${selectedCatch.conditions.windDir ? ` ${selectedCatch.conditions.windDir}` : ''}`
+                            : '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Water Temp</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.conditions.waterTempF !== undefined
+                            ? `${selectedCatch.conditions.waterTempF}°F`
+                            : '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.detailItem}>
+                        <Text style={styles.detailLabel}>Moon Phase</Text>
+                        <Text style={styles.detailValue}>
+                          {selectedCatch.conditions.moonPhase || '—'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {selectedCatch.notes && (
+                      <View style={styles.notesBox}>
+                        <Text style={styles.detailLabel}>Notes</Text>
+                        <Text style={styles.notesText}>{selectedCatch.notes}</Text>
+                      </View>
+                    )}
+
+                    <Pressable
+                      onPress={() => confirmDelete(selectedCatch)}
+                      style={styles.deleteBtn}
+                    >
+                      <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                      <Text style={styles.deleteBtnText}>Delete Catch</Text>
+                    </Pressable>
+                  </>
+                )}
               </ScrollView>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
+
+      <Modal
+        visible={backupModalOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setBackupModalOpen(false)}
+      >
+        <Pressable
+          style={styles.webAlertOverlay}
+          onPress={() => setBackupModalOpen(false)}
+        >
+          <Pressable style={styles.backupModalCard} onPress={() => {}}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Backup &amp; Data</Text>
+              <Pressable onPress={() => setBackupModalOpen(false)} hitSlop={8}>
+                <Ionicons name="close" size={22} color={Colors.textSecondary} />
+              </Pressable>
+            </View>
+            <Text style={styles.backupModalSub}>
+              All catches and spots are stored on this device. Export a copy anytime.
+            </Text>
+            <View style={styles.backupModalActions}>
+              <Pressable
+                onPress={() => {
+                  setBackupModalOpen(false);
+                  handleExportCsv();
+                }}
+                style={({ pressed }) => [styles.backupModalBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="document-text-outline" size={18} color={Colors.primary} />
+                <Text style={styles.backupModalBtnText}>Export Catches (CSV)</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setBackupModalOpen(false);
+                  handleExportJson();
+                }}
+                style={({ pressed }) => [styles.backupModalBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="code-slash-outline" size={18} color={Colors.primary} />
+                <Text style={styles.backupModalBtnText}>Export Full Backup (JSON)</Text>
+              </Pressable>
+              {hasDemoData && (
+                <Pressable
+                  onPress={() => {
+                    setBackupModalOpen(false);
+                    confirmClearDemo();
+                  }}
+                  style={({ pressed }) => [
+                    styles.backupModalBtn,
+                    styles.actionBtnDanger,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                  <Text style={[styles.backupModalBtnText, styles.actionBtnDangerText]}>
+                    Clear Demo Data
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {Platform.OS === 'web' && (
+        <Modal
+          visible={webAlert !== null}
+          animationType="fade"
+          transparent
+          onRequestClose={() => setWebAlert(null)}
+        >
+          <Pressable
+            style={styles.webAlertOverlay}
+            onPress={() => setWebAlert(null)}
+          >
+            <Pressable style={styles.webAlertCard} onPress={() => {}}>
+              <Text style={styles.webAlertTitle}>{webAlert?.title}</Text>
+              <Text style={styles.webAlertMessage}>{webAlert?.message}</Text>
+              <View style={styles.webAlertActions}>
+                {webAlert?.onConfirm && (
+                  <Pressable
+                    onPress={() => setWebAlert(null)}
+                    style={styles.webAlertCancelBtn}
+                  >
+                    <Text style={styles.webAlertCancelText}>Cancel</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={async () => {
+                    const action = webAlert?.onConfirm;
+                    setWebAlert(null);
+                    if (action) await action();
+                  }}
+                  style={[
+                    styles.webAlertConfirmBtn,
+                    webAlert?.destructive && styles.webAlertDestructiveBtn,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.webAlertConfirmText,
+                      webAlert?.destructive && styles.webAlertDestructiveText,
+                    ]}
+                  >
+                    {webAlert?.confirmLabel ?? 'OK'}
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -507,6 +963,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   searchWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -514,10 +971,76 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 12,
-    marginHorizontal: 16,
-    marginTop: 12,
     paddingHorizontal: 12,
     paddingVertical: 9,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 12,
+  },
+  viewToggle: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 3,
+    gap: 2,
+  },
+  viewToggleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  viewToggleBtnActive: {
+    backgroundColor: Colors.primary,
+  },
+  backupIconBtn: {
+    backgroundColor: Colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 18,
+    gap: 12,
+  },
+  backupModalSub: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  backupModalActions: {
+    gap: 8,
+  },
+  backupModalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.bg,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  backupModalBtnText: {
+    color: Colors.text,
+    fontSize: 14,
+    fontWeight: '700',
   },
   searchInput: {
     flex: 1,
@@ -814,5 +1337,214 @@ const styles = StyleSheet.create({
     color: Colors.danger,
     fontSize: 15,
     fontWeight: '700',
+  },
+  photoGridContent: {
+    padding: 16,
+    gap: 8,
+    paddingBottom: 32,
+  },
+  photoGridRow: {
+    gap: 8,
+  },
+  photoTile: {
+    flex: 1,
+    maxWidth: '32%',
+    aspectRatio: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  photoTileImg: {
+    width: '100%',
+    height: '100%',
+  },
+  photoTileCaption: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(9, 21, 33, 0.78)',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  photoTileSpecies: {
+    color: Colors.text,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  photoTileWeight: {
+    color: Colors.accent,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  modalHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  editTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  editTriggerText: {
+    color: Colors.primary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  editForm: {
+    gap: 12,
+  },
+  editInput: {
+    backgroundColor: Colors.bg,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: Colors.text,
+    fontSize: 15,
+  },
+  editRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  editHalf: {
+    flex: 1,
+    gap: 4,
+  },
+  editSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.bg,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  editSwitchLabel: {
+    color: Colors.text,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  editNotesInput: {
+    minHeight: 74,
+    textAlignVertical: 'top',
+  },
+  editBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  editCancelBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.bg,
+  },
+  editCancelText: {
+    color: Colors.textSecondary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  editSaveBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: Colors.primary,
+  },
+  editSaveText: {
+    color: Colors.chipActiveText,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  webCentered: {
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  webModalSheet: {
+    maxWidth: 620,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  webAlertOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(4, 10, 16, 0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  webAlertCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 20,
+    gap: 12,
+  },
+  webAlertTitle: {
+    color: Colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  webAlertMessage: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  webAlertActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  webAlertCancelBtn: {
+    backgroundColor: Colors.bg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  webAlertCancelText: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  webAlertConfirmBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  webAlertConfirmText: {
+    color: Colors.chipActiveText,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  webAlertDestructiveBtn: {
+    backgroundColor: Colors.danger,
+  },
+  webAlertDestructiveText: {
+    color: Colors.text,
   },
 });

@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,8 +10,16 @@ import {
   View,
 } from 'react-native';
 import { useFishing } from '../../context/FishingContext';
+import { deriveTideStateFromPredictions, getMoonPhase } from '../../services/autoStamp';
+import { getCachedForecast, getCachedTides } from '../../services/tides';
 import { Colors } from '../../theme/colors';
-import { CatchEntry, TIDE_STATES, TideState } from '../../types/fishing';
+import {
+  CatchEntry,
+  TIDE_STATES,
+  TideState,
+  WATER_CLARITIES,
+  WEATHER_CONDITIONS,
+} from '../../types/fishing';
 
 interface TimeBucket {
   id: string;
@@ -112,9 +121,51 @@ function buildLeaderboard(
     .slice(0, limit);
 }
 
+const MOON_BUCKETS = [
+  { id: 'new', label: 'New Moon', sub: 'Spring Tide', matches: (m: string) => m === 'New Moon' },
+  {
+    id: 'waxing',
+    label: 'Waxing / 1st Qtr',
+    sub: 'Neap → Spring',
+    matches: (m: string) =>
+      m === 'Waxing Crescent' || m === 'First Quarter' || m === 'Waxing Gibbous',
+  },
+  { id: 'full', label: 'Full Moon', sub: 'Spring Tide', matches: (m: string) => m === 'Full Moon' },
+  {
+    id: 'waning',
+    label: 'Waning / 3rd Qtr',
+    sub: 'Spring → Neap',
+    matches: (m: string) =>
+      m === 'Waning Gibbous' || m === 'Last Quarter' || m === 'Waning Crescent',
+  },
+];
+
 export default function TrendsScreen() {
   const { catches, isLoading } = useFishing();
   const [selectedSpecies, setSelectedSpecies] = useState<string>('ALL');
+  const [liveConditions, setLiveConditions] = useState<{
+    tideState?: TideState;
+    windSpeedMph?: number;
+    moonPhase: string;
+  }>(() => ({ moonPhase: getMoonPhase() }));
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getCachedTides(), getCachedForecast()]).then(([tides, forecast]) => {
+      if (!active) return;
+      const tideState = tides?.predictions.length
+        ? deriveTideStateFromPredictions(tides.predictions, new Date())
+        : undefined;
+      setLiveConditions({
+        tideState,
+        windSpeedMph: forecast?.windSpeedMph,
+        moonPhase: getMoonPhase(),
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const speciesOptions = useMemo(() => {
     const map = new Map<string, { label: string; count: number }>();
@@ -230,10 +281,185 @@ export default function TrendsScreen() {
     [filteredCatches]
   );
 
-  const topSpots = useMemo(
-    () => buildLeaderboard(filteredCatches, (c) => c.spotName, 5),
-    [filteredCatches]
-  );
+  const topSpots = useMemo(() => {
+    const base = buildLeaderboard(filteredCatches, (c) => c.spotName, 5);
+    return base.map((item) => {
+      const spotCatches = filteredCatches.filter(
+        (c) => c.spotName?.trim().toLowerCase() === item.label.toLowerCase()
+      );
+      const tideCounts = new Map<TideState, number>();
+      let tideTotal = 0;
+      for (const sc of spotCatches) {
+        const t = sc.conditions?.tideState;
+        if (t) {
+          tideCounts.set(t, (tideCounts.get(t) ?? 0) + 1);
+          tideTotal += 1;
+        }
+      }
+      let bestTide: { tide: TideState; pct: number } | null = null;
+      for (const [tide, count] of tideCounts.entries()) {
+        const pct = Math.round((count / tideTotal) * 100);
+        if (!bestTide || count > (tideCounts.get(bestTide.tide) ?? 0)) {
+          bestTide = { tide, pct };
+        }
+      }
+      return { ...item, bestTide };
+    });
+  }, [filteredCatches]);
+
+  const patternMatch = useMemo(() => {
+    if (filteredCatches.length === 0) return null;
+    const isSpringMoon = (m?: string) => m === 'New Moon' || m === 'Full Moon';
+    const liveIsSpring = isSpringMoon(liveConditions.moonPhase);
+
+    const matched: CatchEntry[] = [];
+    for (const c of filteredCatches) {
+      let score = 0;
+      if (liveConditions.tideState && c.conditions?.tideState === liveConditions.tideState) {
+        score += 1;
+      }
+      if (
+        c.conditions?.moonPhase &&
+        (c.conditions.moonPhase === liveConditions.moonPhase ||
+          isSpringMoon(c.conditions.moonPhase) === liveIsSpring)
+      ) {
+        score += 1;
+      }
+      if (
+        typeof liveConditions.windSpeedMph === 'number' &&
+        typeof c.conditions?.windSpeedMph === 'number' &&
+        Math.abs(c.conditions.windSpeedMph - liveConditions.windSpeedMph) <= 6
+      ) {
+        score += 1;
+      }
+      if (score > 0) matched.push(c);
+    }
+
+    const bestLure = buildLeaderboard(matched, (c) => c.lureOrBait, 1)[0]?.label;
+    const bestSpot = buildLeaderboard(matched, (c) => c.spotName, 1)[0]?.label;
+    const pct = Math.round((matched.length / filteredCatches.length) * 100);
+    return {
+      matchedCount: matched.length,
+      totalCount: filteredCatches.length,
+      pct,
+      bestLure,
+      bestSpot,
+    };
+  }, [filteredCatches, liveConditions]);
+
+  const moonBreakdown = useMemo(() => {
+    const counts = MOON_BUCKETS.map(() => 0);
+    let loggedCount = 0;
+    for (const c of filteredCatches) {
+      const m = c.conditions?.moonPhase;
+      if (!m) continue;
+      const idx = MOON_BUCKETS.findIndex((b) => b.matches(m));
+      if (idx >= 0) {
+        counts[idx] += 1;
+        loggedCount += 1;
+      }
+    }
+    const maxCount = Math.max(...counts, 0);
+    return {
+      loggedCount,
+      maxCount,
+      rows: MOON_BUCKETS.map((b, idx) => ({
+        ...b,
+        count: counts[idx],
+        pct: loggedCount > 0 ? Math.round((counts[idx] / loggedCount) * 100) : 0,
+      })),
+    };
+  }, [filteredCatches]);
+
+  const tempBandsBreakdown = useMemo(() => {
+    const temps = filteredCatches
+      .map((c) => c.conditions?.waterTempF)
+      .filter((t): t is number => typeof t === 'number' && !Number.isNaN(t));
+    const loggedCount = temps.length;
+    if (loggedCount === 0) {
+      return { loggedCount: 0, maxCount: 0, rows: [] };
+    }
+
+    const minT = Math.floor(Math.min(...temps));
+    const maxT = Math.ceil(Math.max(...temps));
+    const span = maxT - minT + 1;
+    const step = Math.max(1, Math.ceil(span / 4));
+
+    const buckets: { id: string; label: string; start: number; end: number; count: number }[] = [];
+    for (let start = minT; start <= maxT; start += step) {
+      const end = Math.min(maxT, start + step - 1);
+      buckets.push({
+        id: `${start}-${end}`,
+        label: start === end ? `${start}°F` : `${start}–${end}°F`,
+        start,
+        end,
+        count: 0,
+      });
+    }
+
+    for (const t of temps) {
+      const rounded = Math.round(t);
+      const bucket = buckets.find((b) => rounded >= b.start && rounded <= b.end);
+      if (bucket) bucket.count += 1;
+    }
+
+    const maxCount = Math.max(...buckets.map((b) => b.count), 0);
+    return {
+      loggedCount,
+      maxCount,
+      rows: buckets.map((b) => ({
+        id: b.id,
+        label: b.label,
+        count: b.count,
+        pct: Math.round((b.count / loggedCount) * 100),
+      })),
+    };
+  }, [filteredCatches]);
+
+  const clarityAndWeather = useMemo(() => {
+    const clarityCounts = new Map<string, number>();
+    let clarityTotal = 0;
+    const weatherCounts = new Map<string, number>();
+    let weatherTotal = 0;
+
+    for (const c of filteredCatches) {
+      if (c.conditions?.waterClarity) {
+        clarityCounts.set(
+          c.conditions.waterClarity,
+          (clarityCounts.get(c.conditions.waterClarity) ?? 0) + 1
+        );
+        clarityTotal += 1;
+      }
+      if (c.conditions?.weather) {
+        weatherCounts.set(
+          c.conditions.weather,
+          (weatherCounts.get(c.conditions.weather) ?? 0) + 1
+        );
+        weatherTotal += 1;
+      }
+    }
+
+    return {
+      clarityTotal,
+      clarityRows: WATER_CLARITIES.map((label) => {
+        const count = clarityCounts.get(label) ?? 0;
+        return {
+          label,
+          count,
+          pct: clarityTotal > 0 ? Math.round((count / clarityTotal) * 100) : 0,
+        };
+      }),
+      weatherTotal,
+      weatherRows: WEATHER_CONDITIONS.map((label) => {
+        const count = weatherCounts.get(label) ?? 0;
+        return {
+          label,
+          count,
+          pct: weatherTotal > 0 ? Math.round((count / weatherTotal) * 100) : 0,
+        };
+      }).filter((r) => r.count > 0 || weatherTotal === 0),
+    };
+  }, [filteredCatches]);
 
   const sweetSpot = useMemo(() => {
     const temps: number[] = [];
@@ -247,6 +473,26 @@ export default function TrendsScreen() {
     return {
       waterTemp: summarizeNumbers(temps),
       wind: summarizeNumbers(winds),
+    };
+  }, [filteredCatches]);
+
+  const monthlySeasonality = useMemo(() => {
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const counts = new Array<number>(12).fill(0);
+    for (const c of filteredCatches) {
+      const m = new Date(c.caughtAt).getMonth();
+      if (Number.isFinite(m) && m >= 0 && m < 12) {
+        counts[m] += 1;
+      }
+    }
+    const maxCount = Math.max(...counts, 0);
+    return {
+      maxCount,
+      months: monthNames.map((label, idx) => ({
+        label,
+        count: counts[idx],
+        pct: maxCount > 0 ? Math.round((counts[idx] / maxCount) * 100) : 0,
+      })),
     };
   }, [filteredCatches]);
 
@@ -279,7 +525,10 @@ export default function TrendsScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        Platform.OS === 'web' && styles.webContent,
+      ]}
       showsVerticalScrollIndicator={false}
     >
       {/* Species Filter Chip Row */}
@@ -323,25 +572,53 @@ export default function TrendsScreen() {
         </View>
       )}
 
-      {/* Summary KPI Grid */}
-      <View style={styles.kpiGrid}>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Total Catches</Text>
-          <Text style={styles.kpiValue}>{kpis.total}</Text>
+      {/* Right Now Pattern Match */}
+      {patternMatch && (
+        <View style={styles.patternCard}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardTitleRow}>
+              <Ionicons name="sparkles" size={18} color={Colors.accent} />
+              <Text style={styles.cardTitle}>Right Now Pattern Match</Text>
+            </View>
+            <Text style={styles.patternPct}>{patternMatch.pct}% match</Text>
+          </View>
+          <Text style={styles.patternLiveSub}>
+            {[
+              liveConditions.tideState ? `${liveConditions.tideState} Tide` : null,
+              typeof liveConditions.windSpeedMph === 'number'
+                ? `${liveConditions.windSpeedMph} mph Wind`
+                : null,
+              liveConditions.moonPhase,
+            ]
+              .filter(Boolean)
+              .join(' • ')}
+          </Text>
+          <Text style={styles.patternDesc}>
+            Matches {patternMatch.matchedCount} of {patternMatch.totalCount} logged{' '}
+            {activeSpeciesKey === 'ALL' ? 'catches' : 'catches for this species'}.
+          </Text>
+          {(patternMatch.bestLure || patternMatch.bestSpot) && (
+            <View style={styles.patternRecRow}>
+              {patternMatch.bestLure && (
+                <View style={styles.patternRecPill}>
+                  <Text style={styles.patternRecLabel}>Top Lure Now</Text>
+                  <Text style={styles.patternRecVal} numberOfLines={1}>
+                    {patternMatch.bestLure}
+                  </Text>
+                </View>
+              )}
+              {patternMatch.bestSpot && (
+                <View style={styles.patternRecPill}>
+                  <Text style={styles.patternRecLabel}>Top Spot Now</Text>
+                  <Text style={styles.patternRecVal} numberOfLines={1}>
+                    {patternMatch.bestSpot}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
         </View>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Release %</Text>
-          <Text style={[styles.kpiValue, styles.kpiValueSuccess]}>{kpis.releasePct}</Text>
-        </View>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Avg Weight</Text>
-          <Text style={styles.kpiValue}>{kpis.avgWeight}</Text>
-        </View>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Personal Best</Text>
-          <Text style={[styles.kpiValue, styles.kpiValueAccent]}>{kpis.personalBest}</Text>
-        </View>
-      </View>
+      )}
 
       {/* Bite by Tide Stage */}
       <View style={styles.card}>
@@ -430,85 +707,6 @@ export default function TrendsScreen() {
         )}
       </View>
 
-      {/* Top Lures & Baits */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardTitleRow}>
-            <Ionicons name="fish-outline" size={18} color={Colors.primary} />
-            <Text style={styles.cardTitle}>Top Lures & Baits</Text>
-          </View>
-          <Text style={styles.cardSub}>Top 5</Text>
-        </View>
-
-        {topLures.length === 0 ? (
-          <Text style={styles.emptyCardHint}>
-            No lures or baits logged for these catches yet.
-          </Text>
-        ) : (
-          <View style={styles.leaderList}>
-            {topLures.map((item, idx) => (
-              <View key={item.label} style={styles.leaderRow}>
-                <View style={[styles.rankBadge, idx === 0 && styles.rankBadgeTop]}>
-                  <Text style={[styles.rankText, idx === 0 && styles.rankTextTop]}>
-                    #{idx + 1}
-                  </Text>
-                </View>
-                <View style={styles.leaderInfo}>
-                  <Text style={styles.leaderName} numberOfLines={1}>
-                    {item.label}
-                  </Text>
-                  {item.maxWeight > 0 && (
-                    <Text style={styles.leaderMeta}>
-                      Biggest: {formatWeight(item.maxWeight)}
-                    </Text>
-                  )}
-                </View>
-                <Text style={styles.leaderCount}>
-                  {item.count} {item.count === 1 ? 'catch' : 'catches'}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-      </View>
-
-      {/* Top Spots */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardTitleRow}>
-            <Ionicons name="location-outline" size={18} color={Colors.primary} />
-            <Text style={styles.cardTitle}>Top Spots</Text>
-          </View>
-          <Text style={styles.cardSub}>Top 5</Text>
-        </View>
-
-        {topSpots.length === 0 ? (
-          <Text style={styles.emptyCardHint}>
-            No spots linked to these catches yet.
-          </Text>
-        ) : (
-          <View style={styles.leaderList}>
-            {topSpots.map((item, idx) => (
-              <View key={item.label} style={styles.leaderRow}>
-                <View style={[styles.rankBadge, idx === 0 && styles.rankBadgeTop]}>
-                  <Text style={[styles.rankText, idx === 0 && styles.rankTextTop]}>
-                    #{idx + 1}
-                  </Text>
-                </View>
-                <View style={styles.leaderInfo}>
-                  <Text style={styles.leaderName} numberOfLines={1}>
-                    {item.label}
-                  </Text>
-                </View>
-                <Text style={styles.leaderCount}>
-                  {item.count} {item.count === 1 ? 'catch' : 'catches'}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-      </View>
-
       {/* Water Temp & Wind Sweet Spot */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
@@ -567,6 +765,159 @@ export default function TrendsScreen() {
             </View>
           </View>
         )}
+
+        {tempBandsBreakdown.loggedCount > 0 && (
+          <View style={styles.subSection}>
+            <Text style={styles.subSectionTitle}>LIS Water Temp Trigger Bands</Text>
+            <View style={styles.barList}>
+              {tempBandsBreakdown.rows.map((row) => {
+                const isLeader =
+                  tempBandsBreakdown.maxCount > 0 && row.count === tempBandsBreakdown.maxCount;
+                return (
+                  <View key={row.id} style={styles.barRow}>
+                    <View style={styles.barLabelCol}>
+                      <Text style={[styles.barLabel, isLeader && styles.barLabelLeader]}>
+                        {row.label}
+                      </Text>
+                    </View>
+                    <View style={styles.barTrack}>
+                      <View
+                        style={[
+                          styles.barFill,
+                          isLeader ? styles.barFillLeader : styles.barFillSecondary,
+                          { width: `${row.pct}%` },
+                        ]}
+                      />
+                    </View>
+                    <Text style={styles.barCount}>
+                      {row.count} ({row.pct}%)
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+      </View>
+
+      {/* Moon Phase (Spring vs Neap Tides) */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={styles.cardTitleRow}>
+            <Ionicons name="moon-outline" size={18} color={Colors.accent} />
+            <Text style={styles.cardTitle}>Moon Phase (Spring vs. Neap)</Text>
+          </View>
+          <Text style={styles.cardSub}>{moonBreakdown.loggedCount} logged</Text>
+        </View>
+
+        {moonBreakdown.loggedCount === 0 ? (
+          <Text style={styles.emptyCardHint}>
+            Moon phase is auto-stamped on new catches to reveal spring vs. neap tide patterns.
+          </Text>
+        ) : (
+          <View style={styles.barList}>
+            {moonBreakdown.rows.map((row) => {
+              const isLeader = moonBreakdown.maxCount > 0 && row.count === moonBreakdown.maxCount;
+              return (
+                <View key={row.id} style={styles.barRow}>
+                  <View style={styles.barLabelColWide}>
+                    <Text style={[styles.barLabel, isLeader && styles.barLabelLeader]}>
+                      {row.label}
+                    </Text>
+                    <Text style={styles.barRange}>{row.sub}</Text>
+                  </View>
+                  <View style={styles.barTrack}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        isLeader ? styles.barFillAccent : styles.barFillSecondary,
+                        { width: `${row.pct}%` },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.barCount}>
+                    {row.count} ({row.pct}%)
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      {/* Water Clarity & Sky */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={styles.cardTitleRow}>
+            <Ionicons name="eye-outline" size={18} color={Colors.primary} />
+            <Text style={styles.cardTitle}>Water Clarity &amp; Sky</Text>
+          </View>
+          <Text style={styles.cardSub}>
+            {clarityAndWeather.clarityTotal + clarityAndWeather.weatherTotal} logged
+          </Text>
+        </View>
+
+        {clarityAndWeather.clarityTotal === 0 && clarityAndWeather.weatherTotal === 0 ? (
+          <Text style={styles.emptyCardHint}>
+            Log water clarity or sky conditions on catches to track post-storm and overcast bites.
+          </Text>
+        ) : (
+          <View style={styles.subSection}>
+            {clarityAndWeather.clarityTotal > 0 && (
+              <>
+                <Text style={styles.subSectionTitle}>Water Clarity</Text>
+                <View style={styles.barList}>
+                  {clarityAndWeather.clarityRows.map((row) => (
+                    <View key={row.label} style={styles.barRow}>
+                      <View style={styles.barLabelCol}>
+                        <Text style={styles.barLabel}>{row.label}</Text>
+                      </View>
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            styles.barFillLeader,
+                            { width: `${row.pct}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.barCount}>
+                        {row.count} ({row.pct}%)
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+
+            {clarityAndWeather.weatherTotal > 0 && (
+              <>
+                <Text style={styles.subSectionTitle}>Sky &amp; Weather</Text>
+                <View style={styles.barList}>
+                  {clarityAndWeather.weatherRows.map((row) => (
+                    <View key={row.label} style={styles.barRow}>
+                      <View style={styles.barLabelCol}>
+                        <Text style={styles.barLabel}>{row.label}</Text>
+                      </View>
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            styles.barFillAccent,
+                            { width: `${row.pct}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.barCount}>
+                        {row.count} ({row.pct}%)
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        )}
       </View>
     </ScrollView>
   );
@@ -581,6 +932,11 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 32,
     gap: 12,
+  },
+  webContent: {
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
   },
   centerState: {
     flex: 1,
@@ -861,5 +1217,108 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     marginTop: 2,
+  },
+  monthChartRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 4,
+    paddingTop: 6,
+  },
+  monthCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  monthCountText: {
+    color: Colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+    height: 14,
+  },
+  monthTrack: {
+    width: '100%',
+    height: 76,
+    backgroundColor: Colors.bg,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  monthFill: {
+    width: '100%',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  monthFillNormal: {
+    backgroundColor: Colors.primaryDark,
+  },
+  monthFillPeak: {
+    backgroundColor: Colors.accent,
+  },
+  monthLabel: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  monthLabelPeak: {
+    color: Colors.accent,
+  },
+  patternCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    padding: 14,
+    gap: 8,
+  },
+  patternPct: {
+    color: Colors.accent,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  patternLiveSub: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  patternDesc: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+  },
+  patternRecRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 2,
+  },
+  patternRecPill: {
+    flex: 1,
+    backgroundColor: Colors.bg,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  patternRecLabel: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  patternRecVal: {
+    color: Colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  subSection: {
+    gap: 8,
+    marginTop: 4,
+  },
+  subSectionTitle: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

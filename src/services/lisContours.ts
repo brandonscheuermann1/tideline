@@ -1,4 +1,9 @@
-import { Region } from 'react-native-maps';
+export interface Region {
+  latitude: number;
+  longitude: number;
+  latitudeDelta: number;
+  longitudeDelta: number;
+}
 
 export const LIS_BOUNDS = {
   southWest: { latitude: 40.78, longitude: -73.92 },

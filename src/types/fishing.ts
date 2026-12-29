@@ -31,10 +31,13 @@ export interface CatchEntry {
   released?: boolean;
 }
 
+export type SpotCategory = 'spot' | 'rock' | 'wreck';
+
 export interface FishingSpot {
   id: string;
   name: string;
   waterType: WaterType;
+  category?: SpotCategory;
   latitude: number;
   longitude: number;
   structure?: string;
