@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -520,6 +521,13 @@ export default function TrendsScreen() {
           Log your first catch in the Log Catch tab to unlock tide stage, time-of-day, lure, and
           water condition trends.
         </Text>
+        <Pressable
+          onPress={() => router.push('/(tabs)')}
+          style={({ pressed }) => [styles.emptyActionBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="add-circle-outline" size={18} color={Colors.chipActiveText} />
+          <Text style={styles.emptyActionBtnText}>Log First Catch</Text>
+        </Pressable>
       </View>
     );
   }
@@ -973,6 +981,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
+  emptyActionBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  emptyActionBtnText: {
+    color: Colors.chipActiveText,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  pressed: { opacity: 0.8 },
   chipRow: {
     gap: 8,
     paddingVertical: 2,

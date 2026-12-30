@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -248,7 +249,51 @@ export default function LogCatchScreen() {
 
   const [saving, setSaving] = useState(false);
   const [webAlert, setWebAlert] = useState<WebAlertState | null>(null);
+  const [savedToastSpecies, setSavedToastSpecies] = useState<string | null>(null);
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const moonPhaseLabel = useMemo(() => getMoonPhase(), []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const dismissSavedToast = () => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    Animated.timing(toastOpacity, {
+      toValue: 0,
+      duration: 180,
+      useNativeDriver: Platform.OS !== 'web',
+    }).start(({ finished }) => {
+      if (finished) setSavedToastSpecies(null);
+    });
+  };
+
+  const showSavedToast = (speciesName: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setSavedToastSpecies(speciesName);
+    toastOpacity.setValue(0);
+    Animated.timing(toastOpacity, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+    toastTimerRef.current = setTimeout(() => {
+      dismissSavedToast();
+    }, 2500);
+  };
+
+  const handleOpenLogbookFromToast = () => {
+    dismissSavedToast();
+    router.push('/(tabs)/catches');
+  };
 
   const showAlert = (title: string, message: string, buttons?: WebAlertButton[]) => {
     if (Platform.OS === 'web') {
@@ -482,14 +527,7 @@ export default function LogCatchScreen() {
       });
 
       resetForm();
-      showAlert(
-        'Catch Saved',
-        `${cleanSpecies} logged with auto-stamped GPS, tide, wind & moon.`,
-        [
-          { text: 'Log Another', style: 'cancel' },
-          { text: 'View Logbook', onPress: () => router.push('/(tabs)/catches') },
-        ]
-      );
+      showSavedToast(cleanSpecies);
     } finally {
       setSaving(false);
     }
@@ -939,14 +977,37 @@ export default function LogCatchScreen() {
   );
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.webScreenContent}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
-      {screenBody}
-    </ScrollView>
+    <View style={styles.screen}>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.webScreenContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {screenBody}
+      </ScrollView>
+
+      {savedToastSpecies && (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[styles.toastWrap, { opacity: toastOpacity }]}
+        >
+          <Pressable
+            onPress={handleOpenLogbookFromToast}
+            style={({ pressed }) => [styles.toastCard, pressed && styles.pressed]}
+          >
+            <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            <Text style={styles.toastText} numberOfLines={1}>
+              {savedToastSpecies} saved
+            </Text>
+            <Text style={styles.toastDot}>•</Text>
+            <Pressable onPress={handleOpenLogbookFromToast} hitSlop={8}>
+              <Text style={styles.toastAction}>View Logbook</Text>
+            </Pressable>
+          </Pressable>
+        </Animated.View>
+      )}
+    </View>
   );
 }
 
@@ -1425,5 +1486,45 @@ const styles = StyleSheet.create({
   webAlertCancelText: {
     color: Colors.textSecondary,
     fontWeight: '700',
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 16,
+    alignItems: 'center',
+  },
+  toastCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: 460,
+    backgroundColor: Colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  toastText: {
+    color: Colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  toastDot: {
+    color: Colors.textMuted,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  toastAction: {
+    color: Colors.primary,
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

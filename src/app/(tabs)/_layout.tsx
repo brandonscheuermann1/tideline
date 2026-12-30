@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { openAboutModal } from '../../components/NavDisclaimerModal';
 import { Colors } from '../../theme/colors';
 
 export default function TabsLayout() {
@@ -44,6 +45,21 @@ export default function TabsLayout() {
         },
         headerTitleAlign: 'center',
         headerShadowVisible: false,
+        headerRight: () => (
+          <Pressable
+            onPress={openAboutModal}
+            accessibilityLabel="About, Privacy, and Legal"
+            accessibilityRole="button"
+            hitSlop={10}
+            style={({ pressed }) => ({
+              marginRight: 14,
+              padding: 4,
+              opacity: pressed ? 0.6 : 0.78,
+            })}
+          >
+            <Ionicons name="information-circle-outline" size={22} color={Colors.textSecondary} />
+          </Pressable>
+        ),
         sceneStyle: {
           backgroundColor: Colors.bg,
         },

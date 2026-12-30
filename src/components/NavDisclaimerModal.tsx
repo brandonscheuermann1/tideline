@@ -7,27 +7,54 @@ import { Colors } from '../theme/colors';
 
 const DISCLAIMER_ACK_KEY = 'tideline:nav_disclaimer_ack:v1';
 
+const openListeners = new Set<() => void>();
+
+/** Opens the About / Privacy / Legal & Navigation Disclaimer modal from anywhere in the app. */
+export function openAboutModal() {
+  openListeners.forEach((listener) => listener());
+}
+
+const DATA_CREDITS = [
+  { name: 'NOAA', detail: 'ENC Bathymetry, Nautical Charts, Tides & Currents' },
+  { name: 'USCG', detail: 'Aids to Navigation & Local Notice to Mariners' },
+  { name: 'CT DEEP', detail: 'Connecticut Marine & Inland Fishing Data' },
+  { name: 'Open-Meteo', detail: 'Marine, Wind & Weather Forecasts' },
+  { name: 'Windy', detail: 'Interactive Wind & Wave Forecast Links' },
+];
+
 export function NavDisclaimerModal() {
   const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(true);
 
   useEffect(() => {
     let active = true;
+    const handleOpen = () => {
+      if (active) setVisible(true);
+    };
+    openListeners.add(handleOpen);
+
     kvStore
       .getItem(DISCLAIMER_ACK_KEY)
       .then((val) => {
-        if (active && val !== '1') {
+        if (!active) return;
+        const isAcked = val === '1';
+        setAcknowledged(isAcked);
+        if (!isAcked) {
           setVisible(true);
         }
       })
       .catch(() => {});
+
     return () => {
       active = false;
+      openListeners.delete(handleOpen);
     };
   }, []);
 
   const handleAcknowledge = async () => {
     setVisible(false);
+    setAcknowledged(true);
     await kvStore.setItem(DISCLAIMER_ACK_KEY, '1').catch(() => {});
   };
 
@@ -47,27 +74,78 @@ export function NavDisclaimerModal() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.cardContent}
           >
-            <View style={styles.iconRow}>
-              <View style={styles.iconCircle}>
-                <Ionicons name="warning-outline" size={24} color={Colors.accent} />
+            <View style={styles.headerRow}>
+              <View style={styles.headerTextWrap}>
+                <Text style={styles.appTitle}>TideLine</Text>
+                <Text style={styles.versionText}>v1.0.0 • About, Privacy &amp; Legal</Text>
               </View>
-              <Text style={styles.title}>Not for Navigation</Text>
+              {acknowledged && (
+                <Pressable
+                  onPress={handleAcknowledge}
+                  accessibilityLabel="Close"
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+                >
+                  <Ionicons name="close" size={20} color={Colors.textSecondary} />
+                </Pressable>
+              )}
             </View>
 
-            <Text style={styles.body}>
-              TideLine displays NOAA, USCG, and CT DEEP depths, buoys, hazards, tides, and
-              currents for recreational fishing reference only.
-            </Text>
-            <Text style={styles.body}>
-              Do not use this app for official marine navigation. Always rely on official NOAA
-              nautical charts, your vessel&apos;s depth sounder, and maintain a proper lookout.
-            </Text>
+            <View style={styles.sectionBox}>
+              <View style={styles.iconRow}>
+                <View style={styles.iconCircle}>
+                  <Ionicons name="warning-outline" size={20} color={Colors.accent} />
+                </View>
+                <Text style={styles.sectionTitle}>Not for Navigation</Text>
+              </View>
+              <Text style={styles.body}>
+                TideLine displays NOAA, USCG, and CT DEEP depths, buoys, hazards, tides, and
+                currents for recreational fishing reference only.
+              </Text>
+              <Text style={styles.body}>
+                Do not use this app for official marine navigation. Always rely on official NOAA
+                nautical charts, your vessel&apos;s depth sounder, and maintain a proper lookout.
+              </Text>
+            </View>
+
+            <View style={styles.sectionBox}>
+              <View style={styles.iconRow}>
+                <View style={[styles.iconCircle, styles.privacyCircle]}>
+                  <Ionicons name="shield-checkmark-outline" size={20} color={Colors.primary} />
+                </View>
+                <Text style={styles.sectionTitle}>100% On-Device Privacy</Text>
+              </View>
+              <Text style={styles.body}>
+                All catch logs, saved spots, photos, and drift tracks are stored locally on your
+                device. TideLine has no accounts, no cloud tracking, and no analytics.
+              </Text>
+            </View>
+
+            <View style={styles.sectionBox}>
+              <View style={styles.iconRow}>
+                <View style={[styles.iconCircle, styles.creditsCircle]}>
+                  <Ionicons name="layers-outline" size={20} color={Colors.textSecondary} />
+                </View>
+                <Text style={styles.sectionTitle}>Data Sources &amp; Credits</Text>
+              </View>
+              <View style={styles.creditsList}>
+                {DATA_CREDITS.map((credit) => (
+                  <View key={credit.name} style={styles.creditRow}>
+                    <Text style={styles.creditName}>{credit.name}</Text>
+                    <Text style={styles.creditDetail}>{credit.detail}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            <Text style={styles.footerVersion}>TideLine v1.0.0</Text>
 
             <Pressable
               onPress={handleAcknowledge}
               style={({ pressed }) => [styles.ackBtn, pressed && styles.pressed]}
             >
-              <Text style={styles.ackBtnText}>I Understand</Text>
+              <Text style={styles.ackBtnText}>{acknowledged ? 'Close' : 'I Understand'}</Text>
             </Pressable>
           </ScrollView>
         </View>
@@ -86,16 +164,52 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 400,
-    maxHeight: '85%',
+    maxWidth: 420,
+    maxHeight: '88%',
     backgroundColor: Colors.surface,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: Colors.accent,
+    borderColor: Colors.border,
   },
   cardContent: {
     padding: 20,
+    gap: 14,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
     gap: 12,
+  },
+  headerTextWrap: {
+    flex: 1,
+  },
+  appTitle: {
+    color: Colors.text,
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  versionText: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionBox: {
+    backgroundColor: Colors.bg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 13,
+    gap: 8,
   },
   iconRow: {
     flexDirection: 'row',
@@ -103,29 +217,60 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 183, 3, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: {
+  privacyCircle: {
+    backgroundColor: 'rgba(46, 196, 182, 0.14)',
+  },
+  creditsCircle: {
+    backgroundColor: 'rgba(156, 180, 201, 0.14)',
+  },
+  sectionTitle: {
     color: Colors.text,
-    fontSize: 19,
+    fontSize: 15,
     fontWeight: '800',
   },
   body: {
     color: Colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  creditsList: {
+    gap: 6,
+  },
+  creditRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  creditName: {
+    color: Colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    minWidth: 82,
+  },
+  creditDetail: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    flex: 1,
+  },
+  footerVersion: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   ackBtn: {
     backgroundColor: Colors.primary,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
-    marginTop: 4,
   },
   ackBtnText: {
     color: Colors.chipActiveText,

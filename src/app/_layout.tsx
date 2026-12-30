@@ -52,6 +52,23 @@ export default function RootLayout() {
     }
     themeMeta.content = Colors.surface;
 
+    const setMetaProperty = (property: string, content: string) => {
+      let el = document.querySelector(`meta[property="${property}"]`) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute('property', property);
+        document.head.appendChild(el);
+      }
+      el.content = content;
+    };
+
+    setMetaProperty('og:title', 'TideLine — Fishing Charts & Catch Logbook');
+    setMetaProperty(
+      'og:description',
+      'Long Island Sound fishing charts, catch logbook, tides, and pattern analytics.'
+    );
+    setMetaProperty('og:image', '/icon-512.png');
+
     let viewportMeta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
     if (!viewportMeta) {
       viewportMeta = document.createElement('meta');

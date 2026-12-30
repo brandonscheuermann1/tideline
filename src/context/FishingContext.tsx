@@ -4,7 +4,9 @@ import {
   buildJsonExport,
   clearDemoData as clearDemoDataStorage,
   createId,
+  importJsonBackup,
   loadAllFishingData,
+  LoadedFishingData,
   saveCatches,
   saveConditions,
   saveSpots,
@@ -30,6 +32,7 @@ interface FishingContextValue {
   addConditionLog: (log: Omit<ConditionsLog, 'id'>) => Promise<ConditionsLog>;
   deleteConditionLog: (id: string) => Promise<void>;
   clearDemoData: () => Promise<void>;
+  restoreBackup: (rawJson: string) => Promise<LoadedFishingData>;
   recentLures: string[];
   recentSpecies: string[];
 }
@@ -164,6 +167,17 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
     setPreselectedSpotId((prev) => (prev?.startsWith('spot_demo_') ? null : prev));
   }, [catches, spots, conditions]);
 
+  const restoreBackup = useCallback(async (rawJson: string) => {
+    const restored = await importJsonBackup(rawJson);
+    setCatches(restored.catches);
+    setSpots(restored.spots);
+    setConditions(restored.conditions);
+    setPreselectedSpotId((prev) =>
+      prev && restored.spots.some((s) => s.id === prev) ? prev : null
+    );
+    return restored;
+  }, []);
+
   const recentLures = useMemo(() => {
     const seen = new Set<string>();
     for (const c of catches) {
@@ -198,6 +212,7 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
       addConditionLog,
       deleteConditionLog,
       clearDemoData,
+      restoreBackup,
       recentLures,
       recentSpecies,
     }),
@@ -217,6 +232,7 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
       addConditionLog,
       deleteConditionLog,
       clearDemoData,
+      restoreBackup,
       recentLures,
       recentSpecies,
     ]

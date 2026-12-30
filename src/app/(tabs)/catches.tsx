@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import { router } from 'expo-router';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -92,7 +93,7 @@ function getTopCount(values: (string | undefined)[]): TopCount | null {
 
 export default function CatchesScreen() {
   const insets = useSafeAreaInsets();
-  const { catches, spots, conditions, updateCatch, deleteCatch, clearDemoData } =
+  const { catches, spots, conditions, updateCatch, deleteCatch, clearDemoData, restoreBackup } =
     useFishing();
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'photos'>('list');
@@ -110,7 +111,12 @@ export default function CatchesScreen() {
   const [editWeather, setEditWeather] = useState<WeatherCondition | undefined>(undefined);
   const [editNotes, setEditNotes] = useState('');
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [restoreJsonText, setRestoreJsonText] = useState('');
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [webAlert, setWebAlert] = useState<WebAlertState | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const stats = useMemo(() => {
     const speciesSet = new Set(catches.map((c) => c.species.trim().toLowerCase()));
@@ -230,6 +236,78 @@ export default function CatchesScreen() {
       });
     } catch {
       Alert.alert('Export Failed', 'Unable to open the share sheet right now.');
+    }
+  };
+
+  const handleImportSuccessAlert = (
+    catchCount: number,
+    spotCount: number,
+    conditionCount: number
+  ) => {
+    const summary = `Restored ${catchCount} ${catchCount === 1 ? 'catch' : 'catches'}, ${spotCount} ${spotCount === 1 ? 'spot' : 'spots'}, and ${conditionCount} condition ${conditionCount === 1 ? 'log' : 'logs'}.`;
+    if (Platform.OS === 'web') {
+      setWebAlert({
+        title: 'Backup Restored',
+        message: summary,
+      });
+    } else {
+      Alert.alert('Backup Restored', summary);
+    }
+  };
+
+  const applyRestore = async (rawJson: string) => {
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      const restored = await restoreBackup(rawJson);
+      setSelectedCatch(null);
+      setIsEditing(false);
+      setRestoreModalOpen(false);
+      setRestoreJsonText('');
+      handleImportSuccessAlert(
+        restored.catches.length,
+        restored.spots.length,
+        restored.conditions.length
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to import this backup file.';
+      if (Platform.OS === 'web') {
+        setWebAlert({
+          title: 'Import Failed',
+          message,
+        });
+      } else {
+        setRestoreError(message);
+      }
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleImportBackupPress = () => {
+    setBackupModalOpen(false);
+    if (Platform.OS === 'web') {
+      fileInputRef.current?.click();
+      return;
+    }
+    setRestoreError(null);
+    setRestoreJsonText('');
+    setRestoreModalOpen(true);
+  };
+
+  const handleWebFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await applyRestore(text);
+    } catch {
+      setWebAlert({
+        title: 'Import Failed',
+        message: 'Could not read the selected JSON file.',
+      });
     }
   };
 
@@ -439,6 +517,15 @@ export default function CatchesScreen() {
               <Text style={styles.emptySub}>
                 Snap a photo when logging a catch and it will appear here.
               </Text>
+              {catches.length === 0 && (
+                <Pressable
+                  onPress={() => router.push('/(tabs)')}
+                  style={({ pressed }) => [styles.emptyActionBtn, pressed && styles.pressed]}
+                >
+                  <Ionicons name="add-circle-outline" size={18} color={Colors.chipActiveText} />
+                  <Text style={styles.emptyActionBtnText}>Log First Catch</Text>
+                </Pressable>
+              )}
             </View>
           }
           renderItem={({ item }) => (
@@ -517,10 +604,23 @@ export default function CatchesScreen() {
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <Ionicons name="fish-outline" size={44} color={Colors.textMuted} />
-            <Text style={styles.emptyTitle}>No catches logged yet</Text>
-            <Text style={styles.emptySub}>
-              Use the Log Catch tab to record your next fish offline.
+            <Text style={styles.emptyTitle}>
+              {catches.length === 0 ? 'No catches logged yet' : 'No matching catches'}
             </Text>
+            <Text style={styles.emptySub}>
+              {catches.length === 0
+                ? 'Use the Log Catch tab to record your next fish offline.'
+                : 'Try adjusting your search filter.'}
+            </Text>
+            {catches.length === 0 && (
+              <Pressable
+                onPress={() => router.push('/(tabs)')}
+                style={({ pressed }) => [styles.emptyActionBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="add-circle-outline" size={18} color={Colors.chipActiveText} />
+                <Text style={styles.emptyActionBtnText}>Log First Catch</Text>
+              </Pressable>
+            )}
           </View>
         }
         renderItem={({ item }) => (
@@ -875,6 +975,16 @@ export default function CatchesScreen() {
                 <Ionicons name="code-slash-outline" size={18} color={Colors.primary} />
                 <Text style={styles.backupModalBtnText}>Export Full Backup (JSON)</Text>
               </Pressable>
+              <Pressable
+                onPress={handleImportBackupPress}
+                style={({ pressed }) => [styles.backupModalBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="cloud-upload-outline" size={18} color={Colors.primary} />
+                <View style={styles.backupModalBtnCopy}>
+                  <Text style={styles.backupModalBtnText}>Import Backup (JSON)</Text>
+                  <Text style={styles.backupModalBtnSub}>Restore Data</Text>
+                </View>
+              </Pressable>
               {hasDemoData && (
                 <Pressable
                   onPress={() => {
@@ -897,6 +1007,82 @@ export default function CatchesScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      {Platform.OS === 'web' && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: 'none' }}
+          onChange={handleWebFileChange}
+        />
+      )}
+
+      {Platform.OS !== 'web' && (
+        <Modal
+          visible={restoreModalOpen}
+          animationType="slide"
+          transparent
+          onRequestClose={() => setRestoreModalOpen(false)}
+        >
+          <KeyboardAvoidingView
+            style={styles.webAlertOverlay}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <Pressable
+              style={styles.restoreModalCard}
+              onPress={() => {}}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Restore Data (JSON)</Text>
+                <Pressable onPress={() => setRestoreModalOpen(false)} hitSlop={8}>
+                  <Ionicons name="close" size={22} color={Colors.textSecondary} />
+                </Pressable>
+              </View>
+              <Text style={styles.backupModalSub}>
+                Paste a TideLine JSON backup below to restore your catches, spots, and
+                condition logs.
+              </Text>
+              <TextInput
+                value={restoreJsonText}
+                onChangeText={(text) => {
+                  setRestoreJsonText(text);
+                  if (restoreError) setRestoreError(null);
+                }}
+                placeholder='{"app": "TideLine", "catches": [...]}'
+                placeholderTextColor={Colors.textMuted}
+                multiline
+                autoCapitalize="none"
+                autoCorrect={false}
+                textAlignVertical="top"
+                style={styles.restoreInput}
+              />
+              {restoreError && <Text style={styles.restoreErrorText}>{restoreError}</Text>}
+              <View style={styles.webAlertActions}>
+                <Pressable
+                  onPress={() => setRestoreModalOpen(false)}
+                  style={styles.webAlertCancelBtn}
+                  disabled={restoring}
+                >
+                  <Text style={styles.webAlertCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => applyRestore(restoreJsonText)}
+                  style={[
+                    styles.webAlertConfirmBtn,
+                    restoring && styles.pressed,
+                  ]}
+                  disabled={restoring}
+                >
+                  <Text style={styles.webAlertConfirmText}>
+                    {restoring ? 'Restoring...' : 'Restore Data'}
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
 
       {Platform.OS === 'web' && (
         <Modal
@@ -1058,6 +1244,44 @@ const styles = StyleSheet.create({
     color: Colors.text,
     fontSize: 14,
     fontWeight: '700',
+  },
+  backupModalBtnCopy: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  backupModalBtnSub: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  restoreModalCard: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 18,
+    gap: 12,
+  },
+  restoreInput: {
+    minHeight: 150,
+    maxHeight: 240,
+    backgroundColor: Colors.bg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: 12,
+    color: Colors.text,
+    fontSize: 12,
+  },
+  restoreErrorText: {
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
   },
   searchInput: {
     flex: 1,
@@ -1264,6 +1488,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     paddingHorizontal: 24,
+  },
+  emptyActionBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  emptyActionBtnText: {
+    color: Colors.chipActiveText,
+    fontSize: 14,
+    fontWeight: '800',
   },
   pressed: { opacity: 0.78 },
   modalOverlay: {

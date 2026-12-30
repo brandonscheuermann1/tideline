@@ -329,7 +329,7 @@ export default function SpotsWebScreen() {
     return counts;
   }, [catches]);
 
-  // Inject Leaflet CSS on web
+  // Inject Leaflet CSS and scoped dark theme overrides on web
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (!document.getElementById('leaflet-css-cdn')) {
@@ -338,6 +338,63 @@ export default function SpotsWebScreen() {
       link.rel = 'stylesheet';
       link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
       document.head.appendChild(link);
+    }
+    if (!document.getElementById('tideline-leaflet-theme-css')) {
+      const style = document.createElement('style');
+      style.id = 'tideline-leaflet-theme-css';
+      style.textContent = `
+        .tideline-leaflet-map .leaflet-control-attribution {
+          background: rgba(9, 21, 33, 0.84);
+          color: #9CB4C9;
+          border: 1px solid rgba(37, 66, 94, 0.8);
+          border-radius: 999px;
+          padding: 2px 8px;
+          margin: 0 16px 2px 0;
+          font-size: 10px;
+          line-height: 1.2;
+          box-shadow: none;
+          backdrop-filter: blur(6px);
+          max-width: calc(100vw - 32px);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .tideline-leaflet-map .leaflet-control-attribution a {
+          color: #9CB4C9;
+          text-decoration: none;
+        }
+        .tideline-leaflet-map .leaflet-control-attribution a:hover {
+          color: #F4F8FB;
+          text-decoration: underline;
+        }
+        .tideline-leaflet-map .leaflet-bottom.leaflet-left .leaflet-control-scale {
+          margin: 0 0 64px 16px;
+        }
+        .tideline-leaflet-map .leaflet-control-scale-line {
+          background: rgba(9, 21, 33, 0.92);
+          color: #F4F8FB;
+          border: 1px solid #25425E;
+          border-radius: 999px;
+          padding: 4px 10px;
+          font-size: 11px;
+          font-weight: 700;
+          line-height: 1.15;
+          letter-spacing: 0.2px;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+          backdrop-filter: blur(6px);
+          text-align: center;
+        }
+        @media (max-width: 399px) {
+          .tideline-leaflet-map .leaflet-control-attribution {
+            margin: 0 10px 2px 0;
+            max-width: calc(100vw - 20px);
+          }
+          .tideline-leaflet-map .leaflet-bottom.leaflet-left .leaflet-control-scale {
+            margin: 0 0 58px 10px;
+          }
+        }
+      `;
+      document.head.appendChild(style);
     }
   }, []);
 
@@ -650,6 +707,10 @@ export default function SpotsWebScreen() {
         preferCanvas: true,
         tap: false,
       } as import('leaflet').MapOptions & { tap?: boolean });
+
+      L.control
+        .scale({ imperial: true, metric: false, position: 'bottomleft' })
+        .addTo(map);
 
       const contoursGroup = L.layerGroup().addTo(map);
       const hazardsGroup = L.layerGroup().addTo(map);
@@ -1464,6 +1525,7 @@ export default function SpotsWebScreen() {
         <View style={styles.mapWrap}>
           <div
             ref={mapContainerRef}
+            className="tideline-leaflet-map"
             style={{
               width: '100%',
               height: '100%',

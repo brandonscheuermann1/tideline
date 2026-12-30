@@ -156,3 +156,103 @@ export function buildJsonExport(data: LoadedFishingData): string {
     2
   );
 }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidCatchEntry(value: unknown): value is CatchEntry {
+  if (!isPlainObject(value)) return false;
+  if (!isNonEmptyString(value.id)) return false;
+  if (!isNonEmptyString(value.species)) return false;
+  if (!isNonEmptyString(value.caughtAt) || Number.isNaN(Date.parse(value.caughtAt))) {
+    return false;
+  }
+  if (!isPlainObject(value.conditions)) return false;
+  return true;
+}
+
+function isValidFishingSpot(value: unknown): value is FishingSpot {
+  if (!isPlainObject(value)) return false;
+  if (!isNonEmptyString(value.id)) return false;
+  if (!isNonEmptyString(value.name)) return false;
+  if (!isNonEmptyString(value.waterType)) return false;
+  if (typeof value.latitude !== 'number' || !Number.isFinite(value.latitude)) return false;
+  if (typeof value.longitude !== 'number' || !Number.isFinite(value.longitude)) return false;
+  if (!isNonEmptyString(value.createdAt)) return false;
+  return true;
+}
+
+function isValidConditionsLog(value: unknown): value is ConditionsLog {
+  if (!isPlainObject(value)) return false;
+  if (!isNonEmptyString(value.id)) return false;
+  if (!isNonEmptyString(value.tideState)) return false;
+  if (!isNonEmptyString(value.waterClarity)) return false;
+  if (!isNonEmptyString(value.weather)) return false;
+  if (!isNonEmptyString(value.loggedAt)) return false;
+  return true;
+}
+
+export async function importJsonBackup(rawJson: string): Promise<LoadedFishingData> {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new Error('Backup JSON is empty.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Invalid JSON format. Please check the backup file.');
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw new Error('Backup root must be a JSON object.');
+  }
+
+  if (parsed.app !== undefined && parsed.app !== 'TideLine') {
+    throw new Error('This file does not appear to be a TideLine backup.');
+  }
+
+  const hasAnyArray =
+    Array.isArray(parsed.catches) ||
+    Array.isArray(parsed.spots) ||
+    Array.isArray(parsed.conditions);
+
+  if (!hasAnyArray) {
+    throw new Error('Backup JSON must include a catches, spots, or conditions array.');
+  }
+
+  const rawCatches = parsed.catches ?? [];
+  const rawSpots = parsed.spots ?? [];
+  const rawConditions = parsed.conditions ?? [];
+
+  if (!Array.isArray(rawCatches) || !rawCatches.every(isValidCatchEntry)) {
+    throw new Error('Backup contains invalid catch entries.');
+  }
+  if (!Array.isArray(rawSpots) || !rawSpots.every(isValidFishingSpot)) {
+    throw new Error('Backup contains invalid fishing spots.');
+  }
+  if (!Array.isArray(rawConditions) || !rawConditions.every(isValidConditionsLog)) {
+    throw new Error('Backup contains invalid condition logs.');
+  }
+
+  const next: LoadedFishingData = {
+    catches: rawCatches,
+    spots: rawSpots,
+    conditions: rawConditions,
+  };
+
+  await kvStore.multiSet([
+    [KEYS.CATCHES, JSON.stringify(next.catches)],
+    [KEYS.SPOTS, JSON.stringify(next.spots)],
+    [KEYS.CONDITIONS, JSON.stringify(next.conditions)],
+    [KEYS.INITIALIZED, '1'],
+  ]);
+
+  return next;
+}
