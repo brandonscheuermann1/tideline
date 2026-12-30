@@ -555,7 +555,8 @@ export default function SpotsWebScreen() {
         maxBounds: bounds,
         maxBoundsViscosity: 0.7,
         zoomControl: false,
-      });
+        tap: false,
+      } as import('leaflet').MapOptions & { tap?: boolean });
 
       const contoursGroup = L.layerGroup().addTo(map);
       const hazardsGroup = L.layerGroup().addTo(map);

@@ -60,6 +60,25 @@ export default function RootLayout() {
     document.documentElement.style.backgroundColor = Colors.surface;
     document.body.style.backgroundColor = Colors.bg;
     document.body.style.paddingTop = '0px';
+
+    if (!document.getElementById('tideline-web-touch-fix')) {
+      const styleEl = document.createElement('style');
+      styleEl.id = 'tideline-web-touch-fix';
+      styleEl.textContent = `
+        html, body {
+          overscroll-behavior: none;
+          -webkit-tap-highlight-color: transparent;
+          touch-action: manipulation;
+        }
+        button, [role="button"], [role="tab"], a {
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
+          cursor: pointer;
+        }
+      `;
+      document.head.appendChild(styleEl);
+    }
+
     const isStandalone =
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
       window.matchMedia?.('(display-mode: standalone)').matches;

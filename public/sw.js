@@ -1,4 +1,4 @@
-const APP_CACHE = 'tideline-app-v1';
+const APP_CACHE = 'tideline-app-v2';
 const TILE_CACHE = 'tideline-tiles-v1';
 const MAX_CACHED_TILES = 600;
 
@@ -47,7 +47,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cache viewed map tiles (cache-first, background refresh)
+  // Cache viewed map tiles (cache-first, offline fallback)
   if (TILE_HOSTS.some((host) => url.hostname.includes(host))) {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
@@ -68,7 +68,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets & navigation
+  // Same-origin static assets & navigation: network-first so phones never get stale/stalled bundles
   if (url.origin === self.location.origin) {
     if (request.mode === 'navigate') {
       event.respondWith(
@@ -84,16 +84,15 @@ self.addEventListener('fetch', (event) => {
     }
 
     event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
+      fetch(request)
+        .then((response) => {
           if (response.ok) {
             const copy = response.clone();
             caches.open(APP_CACHE).then((c) => c.put(request, copy));
           }
           return response;
-        });
-      })
+        })
+        .catch(() => caches.match(request))
     );
   }
 });
