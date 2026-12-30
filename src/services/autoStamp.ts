@@ -140,10 +140,25 @@ export interface AutoStampResult {
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 /**
  * Automatically resolves GPS, current tide phase, wind, weather, water temp,
- * and moon phase when logging a catch — using live data when online and
- * cached/offline calculations when out on the water with no signal.
+ * and moon phase when logging a catch — running network calls in parallel with
+ * strict timeouts so saving a catch always finishes quickly.
  */
 export async function resolveAutoStamp(existingCoords?: {
   latitude?: number;
@@ -153,10 +168,13 @@ export async function resolveAutoStamp(existingCoords?: {
   let lon = existingCoords?.longitude;
 
   if (lat === undefined || lon === undefined) {
-    // Only auto-prompt if permission is already granted or try quick last-known/current fix
-    const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+    const perm = await withTimeout(
+      Location.getForegroundPermissionsAsync().catch(() => null),
+      500,
+      null
+    );
     if (perm?.granted) {
-      const { fix } = await getCurrentGpsFix();
+      const { fix } = await withTimeout(getCurrentGpsFix(), 1500, {});
       if (fix) {
         lat = fix.latitude;
         lon = fix.longitude;
@@ -166,25 +184,39 @@ export async function resolveAutoStamp(existingCoords?: {
 
   const moonPhase = getMoonPhase(new Date());
 
-  // 1. Tides (use fresh cache or refresh if online)
-  let tideForecast = await getCachedTides();
-  if ((!tideForecast || !isFreshEnough(tideForecast.fetchedAt, 6 * 60 * 60 * 1000)) && lat !== undefined && lon !== undefined) {
-    const res = await refreshTides(lat, lon);
-    if (res.forecast) tideForecast = res.forecast;
+  const [cachedTides, cachedForecast] = await Promise.all([
+    getCachedTides().catch(() => null),
+    getCachedForecast().catch(() => null),
+  ]);
+
+  let tideForecast = cachedTides;
+  let forecast = cachedForecast;
+  let waterTempF: number | undefined;
+
+  if (lat !== undefined && lon !== undefined) {
+    const needTides = !tideForecast || !isFreshEnough(tideForecast.fetchedAt, 6 * 60 * 60 * 1000);
+    const needForecast = !forecast || !isFreshEnough(forecast.fetchedAt, 2 * 60 * 60 * 1000);
+
+    const [freshTides, freshForecast, freshWaterTemp] = await Promise.all([
+      needTides
+        ? withTimeout(refreshTides(lat, lon), 1800, { forecast: null, fromCache: true })
+        : Promise.resolve({ forecast: tideForecast, fromCache: true }),
+      needForecast
+        ? withTimeout(refreshForecast(lat, lon), 1800, { forecast: null, fromCache: true })
+        : Promise.resolve({ forecast, fromCache: true }),
+      withTimeout(fetchOrCachedWaterTempF(lat, lon), 1800, undefined),
+    ]);
+
+    if (freshTides.forecast) tideForecast = freshTides.forecast;
+    if (freshForecast.forecast) forecast = freshForecast.forecast;
+    waterTempF = freshWaterTemp;
+  } else {
+    waterTempF = await withTimeout(fetchOrCachedWaterTempF(undefined, undefined), 400, undefined);
   }
+
   const tideState = tideForecast
     ? deriveTideStateFromPredictions(tideForecast.predictions)
     : undefined;
-
-  // 2. Wind, air temp, weather (use fresh cache or refresh if online)
-  let forecast = await getCachedForecast();
-  if ((!forecast || !isFreshEnough(forecast.fetchedAt, 2 * 60 * 60 * 1000)) && lat !== undefined && lon !== undefined) {
-    const res = await refreshForecast(lat, lon);
-    if (res.forecast) forecast = res.forecast;
-  }
-
-  // 3. Water Temp (sea surface temperature when online, else cached)
-  const waterTempF = await fetchOrCachedWaterTempF(lat, lon);
 
   return {
     latitude: lat,
