@@ -22,13 +22,14 @@ const DATA_CREDITS = [
   { name: 'Windy', detail: 'Interactive Wind & Wave Forecast Links' },
 ];
 
-export function NavDisclaimerModal() {
+export function NavDisclaimerModal({ delayMs = 0 }: { delayMs?: number }) {
   const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(false);
   const [acknowledged, setAcknowledged] = useState(true);
 
   useEffect(() => {
     let active = true;
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
     const handleOpen = () => {
       if (active) setVisible(true);
     };
@@ -41,16 +42,23 @@ export function NavDisclaimerModal() {
         const isAcked = val === '1';
         setAcknowledged(isAcked);
         if (!isAcked) {
-          setVisible(true);
+          if (delayMs > 0) {
+            delayTimer = setTimeout(() => {
+              if (active) setVisible(true);
+            }, delayMs);
+          } else {
+            setVisible(true);
+          }
         }
       })
       .catch(() => {});
 
     return () => {
       active = false;
+      if (delayTimer) clearTimeout(delayTimer);
       openListeners.delete(handleOpen);
     };
-  }, []);
+  }, [delayMs]);
 
   const handleAcknowledge = async () => {
     setVisible(false);

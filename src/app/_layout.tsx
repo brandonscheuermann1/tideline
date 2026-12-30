@@ -145,7 +145,7 @@ export default function RootLayout() {
           >
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           </Stack>
-          <NavDisclaimerModal />
+          <NavDisclaimerModal delayMs={Platform.OS === 'web' ? 3850 : 0} />
           <WebLaunchSplash />
         </FishingProvider>
       </View>
