@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { kvStore } from '../services/kvStore';
 import { Colors } from '../theme/colors';
 
 const DISCLAIMER_ACK_KEY = 'tideline:nav_disclaimer_ack:v1';
 
 export function NavDisclaimerModal() {
+  const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -31,30 +33,43 @@ export function NavDisclaimerModal() {
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleAcknowledge}>
-      <View style={styles.overlay}>
+      <View
+        style={[
+          styles.overlay,
+          {
+            paddingTop: Math.max(20, insets.top + 8),
+            paddingBottom: Math.max(20, insets.bottom + 8),
+          },
+        ]}
+      >
         <View style={styles.card}>
-          <View style={styles.iconRow}>
-            <View style={styles.iconCircle}>
-              <Ionicons name="warning-outline" size={24} color={Colors.accent} />
-            </View>
-            <Text style={styles.title}>Not for Navigation</Text>
-          </View>
-
-          <Text style={styles.body}>
-            TideLine displays NOAA, USCG, and CT DEEP depths, buoys, hazards, tides, and
-            currents for recreational fishing reference only.
-          </Text>
-          <Text style={styles.body}>
-            Do not use this app for official marine navigation. Always rely on official NOAA
-            nautical charts, your vessel&apos;s depth sounder, and maintain a proper lookout.
-          </Text>
-
-          <Pressable
-            onPress={handleAcknowledge}
-            style={({ pressed }) => [styles.ackBtn, pressed && styles.pressed]}
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.cardContent}
           >
-            <Text style={styles.ackBtnText}>I Understand</Text>
-          </Pressable>
+            <View style={styles.iconRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="warning-outline" size={24} color={Colors.accent} />
+              </View>
+              <Text style={styles.title}>Not for Navigation</Text>
+            </View>
+
+            <Text style={styles.body}>
+              TideLine displays NOAA, USCG, and CT DEEP depths, buoys, hazards, tides, and
+              currents for recreational fishing reference only.
+            </Text>
+            <Text style={styles.body}>
+              Do not use this app for official marine navigation. Always rely on official NOAA
+              nautical charts, your vessel&apos;s depth sounder, and maintain a proper lookout.
+            </Text>
+
+            <Pressable
+              onPress={handleAcknowledge}
+              style={({ pressed }) => [styles.ackBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.ackBtnText}>I Understand</Text>
+            </Pressable>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -72,10 +87,13 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 400,
+    maxHeight: '85%',
     backgroundColor: Colors.surface,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: Colors.accent,
+  },
+  cardContent: {
     padding: 20,
     gap: 12,
   },

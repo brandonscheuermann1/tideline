@@ -52,6 +52,9 @@ export function FishingProvider({ children }: { children: React.ReactNode }) {
         setSpots(data.spots);
         setConditions(data.conditions);
       })
+      .catch((err) => {
+        console.warn('Failed to load fishing data:', err);
+      })
       .finally(() => {
         if (active) setIsLoading(false);
       });

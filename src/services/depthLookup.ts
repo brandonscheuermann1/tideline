@@ -1,3 +1,4 @@
+import { fetchWithTimeout, parseNoaaTimeMs } from './netUtils';
 import { getCachedTides, refreshTides, TideForecast, TidePrediction } from './tides';
 
 const BAG_IDENTIFY_URL =
@@ -12,12 +13,6 @@ let cachedTideState: {
   stationName?: string;
   cachedAtMs: number;
 } | null = null;
-
-function parseNoaaTimeMs(timeStr: string): number {
-  const iso = timeStr.replace(' ', 'T');
-  const ms = new Date(iso).getTime();
-  return Number.isFinite(ms) ? ms : NaN;
-}
 
 /**
  * Computes the current tide height in feet (relative to MLLW) using
@@ -74,7 +69,10 @@ async function queryIdentifyElevationMeters(
     f: 'json',
   });
 
-  const res = await fetch(`${baseUrl}?${params.toString()}`, { signal });
+  const res = await fetchWithTimeout(`${baseUrl}?${params.toString()}`, {
+    timeoutMs: 6000,
+    signal,
+  });
   if (!res.ok) return null;
 
   const json = (await res.json()) as { value?: string };
@@ -134,6 +132,7 @@ export async function fetchTideAdjustedDepth(
   lon: number,
   signal?: AbortSignal
 ): Promise<CrosshairDepthReading | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const cacheKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
   let elevMeters: number | null | undefined = depthPointCache.get(cacheKey);
 

@@ -52,9 +52,16 @@ export default function RootLayout() {
     }
     themeMeta.content = Colors.surface;
 
-    const viewportMeta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
-    if (viewportMeta && !viewportMeta.content.includes('viewport-fit=cover')) {
-      viewportMeta.content = `${viewportMeta.content}, viewport-fit=cover`;
+    let viewportMeta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+    if (!viewportMeta) {
+      viewportMeta = document.createElement('meta');
+      viewportMeta.name = 'viewport';
+      viewportMeta.content = 'width=device-width, initial-scale=1, viewport-fit=cover';
+      document.head.appendChild(viewportMeta);
+    } else if (!viewportMeta.content.includes('viewport-fit=cover')) {
+      viewportMeta.content = viewportMeta.content
+        ? `${viewportMeta.content}, viewport-fit=cover`
+        : 'width=device-width, initial-scale=1, viewport-fit=cover';
     }
 
     document.documentElement.style.backgroundColor = Colors.surface;
@@ -66,9 +73,16 @@ export default function RootLayout() {
       styleEl.id = 'tideline-web-touch-fix';
       styleEl.textContent = `
         html, body {
+          height: 100%;
+          height: 100dvh;
           overscroll-behavior: none;
           -webkit-tap-highlight-color: transparent;
           touch-action: manipulation;
+        }
+        #root {
+          height: 100%;
+          display: flex;
+          flex-direction: column;
         }
         button, [role="button"], [role="tab"], a {
           touch-action: manipulation;
@@ -95,7 +109,11 @@ export default function RootLayout() {
           flex: 1,
           backgroundColor: Colors.surface,
           ...(Platform.OS === 'web' && webStandalone
-            ? ({ paddingTop: 'env(safe-area-inset-top, 0px)' } as Record<string, unknown>)
+            ? ({
+                paddingTop: 'env(safe-area-inset-top, 0px)',
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'env(safe-area-inset-right, 0px)',
+              } as Record<string, unknown>)
             : null),
         }}
       >

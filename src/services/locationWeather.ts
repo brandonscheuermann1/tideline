@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import { WeatherCondition } from '../types/fishing';
+import { fetchWithTimeout } from './netUtils';
 
 export interface GpsFix {
   latitude: number;
@@ -7,26 +8,61 @@ export interface GpsFix {
   accuracy?: number | null;
 }
 
+const GPS_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 /**
  * Gets current GPS coordinates from the device's GPS chip.
- * Works offline on a boat or beach without cell service.
+ * Works offline on a boat or beach without cell service, and enforces a hard
+ * timeout so iOS 15–18+ CoreLocation / Safari Web Geolocation never hangs.
  */
 export async function getCurrentGpsFix(): Promise<{ fix?: GpsFix; error?: string }> {
   try {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      return { error: 'Location permission denied. Enable GPS in Settings to tag spots.' };
+    const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+    if (!servicesEnabled) {
+      return { error: 'Location services are turned off. Enable Location in device Settings.' };
+    }
+
+    const perm = await Location.requestForegroundPermissionsAsync();
+    if (perm.status !== 'granted') {
+      return {
+        error: perm.canAskAgain === false
+          ? 'Location permission denied. Enable GPS in Settings to tag spots.'
+          : 'Location permission is required to tag GPS coordinates.',
+      };
     }
 
     const lastKnown = await Location.getLastKnownPositionAsync({
       maxAge: 60_000,
-    });
+    }).catch(() => null);
 
-    const current = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    }).catch(() => lastKnown);
+    const current = await withTimeout(
+      Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      }).catch(() => lastKnown),
+      GPS_TIMEOUT_MS,
+      lastKnown
+    );
 
-    if (!current) {
+    if (
+      !current ||
+      !Number.isFinite(current.coords.latitude) ||
+      !Number.isFinite(current.coords.longitude)
+    ) {
       return { error: 'Could not acquire GPS fix yet. Try again outdoors.' };
     }
 
@@ -73,16 +109,14 @@ export async function fetchLiveWeatherIfOnline(
   latitude: number,
   longitude: number
 ): Promise<LiveWeatherReading | null> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
       `&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m` +
       `&temperature_unit=fahrenheit&wind_speed_unit=mph`;
 
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
+    const res = await fetchWithTimeout(url, { timeoutMs: 5000 });
     if (!res.ok) return null;
 
     const json = await res.json();

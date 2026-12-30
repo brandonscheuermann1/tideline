@@ -1,4 +1,5 @@
 import { LIS_BOUNDS, Region } from './lisContours';
+import { fetchWithTimeout } from './netUtils';
 
 export type HazardKind = 'wreck' | 'rock' | 'obstruction';
 
@@ -80,6 +81,14 @@ export async function fetchLisHazardsForRegion(
   region: Region,
   signal?: AbortSignal
 ): Promise<LisHazard[]> {
+  if (
+    !Number.isFinite(region.latitude) ||
+    !Number.isFinite(region.longitude) ||
+    !Number.isFinite(region.latitudeDelta) ||
+    !Number.isFinite(region.longitudeDelta)
+  ) {
+    return [];
+  }
   if (region.latitudeDelta > 0.25) {
     return [];
   }
@@ -109,43 +118,50 @@ export async function fetchLisHazardsForRegion(
     f: 'json',
   });
 
-  const res = await fetch(`${LIS_WRECKS_URL}?${params.toString()}`, { signal });
-  if (!res.ok) return [];
-
-  const json = (await res.json()) as { features?: RawHazardFeature[] };
-  const features = json?.features ?? [];
-
-  const hazards: LisHazard[] = [];
-  const seenCoords = new Set<string>();
-
-  for (const feat of features) {
-    const attr = feat.attributes;
-    const lat = attr?.latitudeDD ?? feat.geometry?.y;
-    const lon = attr?.longitudeD ?? feat.geometry?.x;
-    if (typeof lat !== 'number' || typeof lon !== 'number') continue;
-
-    // Deduplicate overlapping AWOIS survey records at the same coordinate
-    const coordKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-    if (seenCoords.has(coordKey)) continue;
-    seenCoords.add(coordKey);
-
-    const { kind, title } = classifyHazard(attr?.vesselTerm, attr?.history);
-    const depthFt =
-      typeof attr?.depth === 'number' && attr.depth > 0 ? attr.depth : undefined;
-
-    hazards.push({
-      id: `haz_${attr?.OBJECTID_1 ?? hazards.length}`,
-      kind,
-      label: depthFt ? `${title} • ${depthFt} ft` : title,
-      depthFt,
-      latitude: lat,
-      longitude: lon,
+  try {
+    const res = await fetchWithTimeout(`${LIS_WRECKS_URL}?${params.toString()}`, {
+      timeoutMs: 8000,
+      signal,
     });
-  }
+    if (!res.ok) return [];
 
-  if (viewportCache.size > 40) {
-    viewportCache.clear();
+    const json = (await res.json()) as { features?: RawHazardFeature[] };
+    const features = json?.features ?? [];
+
+    const hazards: LisHazard[] = [];
+    const seenCoords = new Set<string>();
+
+    for (const feat of features) {
+      const attr = feat.attributes;
+      const lat = attr?.latitudeDD ?? feat.geometry?.y;
+      const lon = attr?.longitudeD ?? feat.geometry?.x;
+      if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+
+      // Deduplicate overlapping AWOIS survey records at the same coordinate
+      const coordKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+      if (seenCoords.has(coordKey)) continue;
+      seenCoords.add(coordKey);
+
+      const { kind, title } = classifyHazard(attr?.vesselTerm, attr?.history);
+      const depthFt =
+        typeof attr?.depth === 'number' && attr.depth > 0 ? attr.depth : undefined;
+
+      hazards.push({
+        id: `haz_${attr?.OBJECTID_1 ?? hazards.length}`,
+        kind,
+        label: depthFt ? `${title} • ${depthFt} ft` : title,
+        depthFt,
+        latitude: lat,
+        longitude: lon,
+      });
+    }
+
+    if (viewportCache.size > 40) {
+      viewportCache.clear();
+    }
+    viewportCache.set(cacheKey, hazards);
+    return hazards;
+  } catch {
+    return [];
   }
-  viewportCache.set(cacheKey, hazards);
-  return hazards;
 }

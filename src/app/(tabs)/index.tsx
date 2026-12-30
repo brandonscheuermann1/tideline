@@ -18,6 +18,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChipSelector } from '../../components/ChipSelector';
 import { useFishing } from '../../context/FishingContext';
 import {
@@ -72,9 +73,16 @@ async function persistWebPhoto(uri: string, base64?: string | null): Promise<str
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
+        const result = canvas.toDataURL('image/jpeg', 0.72);
+        canvas.width = 0;
+        canvas.height = 0;
+        img.src = '';
+        resolve(result);
       };
-      img.onerror = () => reject(new Error('Image load failed'));
+      img.onerror = () => {
+        img.src = '';
+        reject(new Error('Image load failed'));
+      };
       img.src = uri;
     });
     return dataUrl;
@@ -102,6 +110,7 @@ function SearchablePickerModal({
   onSelect,
   onClose,
 }: PickerModalProps) {
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -122,11 +131,12 @@ function SearchablePickerModal({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalOverlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <View
           style={[
             styles.pickerSheet,
+            Platform.OS !== 'web' && { paddingBottom: Math.max(18, insets.bottom + 6) },
             Platform.OS === 'web' && styles.webModalSheet,
           ]}
         >
@@ -174,6 +184,7 @@ function SearchablePickerModal({
             data={filtered}
             keyExtractor={(item) => item}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
             contentContainerStyle={styles.pickerList}
             renderItem={({ item }) => {
               const active = item === selectedValue;
@@ -200,6 +211,7 @@ function SearchablePickerModal({
 }
 
 export default function LogCatchScreen() {
+  const insets = useSafeAreaInsets();
   const {
     catches,
     spots,
@@ -349,15 +361,19 @@ export default function LogCatchScreen() {
         }
         const res = await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.75,
+          quality: 0.72,
           allowsEditing: true,
+          exif: false,
+          preferredAssetRepresentationMode:
+            ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
           base64: Platform.OS === 'web',
         });
-        if (!res.canceled && res.assets[0]?.uri) {
+        const assetUri = res.assets?.[0]?.uri;
+        if (!res.canceled && assetUri) {
           const savedUri =
             Platform.OS === 'web'
-              ? await persistWebPhoto(res.assets[0].uri, res.assets[0].base64)
-              : await persistCatchPhoto(res.assets[0].uri);
+              ? await persistWebPhoto(assetUri, res.assets?.[0]?.base64)
+              : await persistCatchPhoto(assetUri);
           setPhotoUri(savedUri);
         }
       } else {
@@ -368,15 +384,19 @@ export default function LogCatchScreen() {
         }
         const res = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
-          quality: 0.75,
+          quality: 0.72,
           allowsEditing: true,
+          exif: false,
+          preferredAssetRepresentationMode:
+            ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
           base64: Platform.OS === 'web',
         });
-        if (!res.canceled && res.assets[0]?.uri) {
+        const assetUri = res.assets?.[0]?.uri;
+        if (!res.canceled && assetUri) {
           const savedUri =
             Platform.OS === 'web'
-              ? await persistWebPhoto(res.assets[0].uri, res.assets[0].base64)
-              : await persistCatchPhoto(res.assets[0].uri);
+              ? await persistWebPhoto(assetUri, res.assets?.[0]?.base64)
+              : await persistCatchPhoto(assetUri);
           setPhotoUri(savedUri);
         }
       }
@@ -684,7 +704,7 @@ export default function LogCatchScreen() {
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <View
             style={[
@@ -701,8 +721,12 @@ export default function LogCatchScreen() {
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.detailsScroll}
+              contentContainerStyle={[
+                styles.detailsScroll,
+                Platform.OS !== 'web' && { paddingBottom: Math.max(24, insets.bottom + 12) },
+              ]}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
             >
               {/* Size & Release */}
               <Text style={styles.sheetSectionTitle}>Size &amp; Release</Text>
@@ -914,26 +938,22 @@ export default function LogCatchScreen() {
     </>
   );
 
-  if (Platform.OS === 'web') {
-    return (
-      <ScrollView
-        style={styles.screen}
-        contentContainerStyle={styles.webScreenContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {screenBody}
-      </ScrollView>
-    );
-  }
-
-  return <View style={styles.screen}>{screenBody}</View>;
+  return (
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.webScreenContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      {screenBody}
+    </ScrollView>
+  );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: Colors.bg,
-    justifyContent: 'space-between',
   },
   mainContent: {
     flex: 1,

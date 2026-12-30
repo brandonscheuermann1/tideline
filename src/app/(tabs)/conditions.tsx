@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WindyMapEmbed } from '../../components/WindyMapEmbed';
 import { useFishing } from '../../context/FishingContext';
 import {
@@ -39,16 +40,18 @@ function toLocalDateKey(date: Date): string {
 }
 
 function format12Hour(hour24: number, minStr: string): string {
-  if (!Number.isFinite(hour24)) return `--:${minStr}`;
+  if (!Number.isFinite(hour24) || !minStr) return '--';
   const period = hour24 >= 12 ? 'PM' : 'AM';
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
   return `${hour12}:${minStr} ${period}`;
 }
 
 function formatTideTime(noaaTime: string): string {
+  if (!noaaTime) return '--';
   const timePart = noaaTime.split(' ')[1];
   if (!timePart) return noaaTime;
   const [hourStr, minStr] = timePart.split(':');
+  if (!hourStr || !minStr) return noaaTime;
   return format12Hour(Number(hourStr), minStr);
 }
 
@@ -57,10 +60,12 @@ function formatIsoClock(isoLocal: string): string {
   const timePart = isoLocal.split('T')[1];
   if (!timePart) return isoLocal;
   const [hourStr, minStr] = timePart.split(':');
+  if (!hourStr || !minStr) return isoLocal;
   return format12Hour(Number(hourStr), minStr);
 }
 
 function formatHourShort(isoLocal: string): string {
+  if (!isoLocal) return '--';
   const timePart = isoLocal.split('T')[1];
   if (!timePart) return isoLocal;
   const hour24 = Number(timePart.split(':')[0]);
@@ -74,15 +79,20 @@ function formatDayLabel(dateKey: string, todayKey: string, tomorrowKey: string):
   if (dateKey === todayKey) return 'Today';
   if (dateKey === tomorrowKey) return 'Tomorrow';
   const [y, m, d] = dateKey.split('-').map(Number);
-  if (!y || !m || !d) return dateKey;
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return dateKey;
+  const parsed = new Date(y, m - 1, d);
+  if (Number.isNaN(parsed.getTime())) return dateKey;
+  return parsed.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
   });
 }
 
 function formatUpdatedAt(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+  if (!iso) return 'Unknown';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Unknown';
+  return d.toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -91,7 +101,22 @@ function formatUpdatedAt(iso: string): string {
 }
 
 function parseNoaaTimestamp(noaaTime: string): number {
-  return new Date(noaaTime.replace(' ', 'T')).getTime();
+  if (!noaaTime) return Number.NaN;
+  const match = noaaTime.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (match) {
+    const [, y, m, d, hh, mm, ss] = match;
+    const ms = new Date(
+      Number(y),
+      Number(m) - 1,
+      Number(d),
+      Number(hh),
+      Number(mm),
+      ss ? Number(ss) : 0
+    ).getTime();
+    return Number.isFinite(ms) ? ms : Number.NaN;
+  }
+  const fallback = new Date(noaaTime.replace(' ', 'T')).getTime();
+  return Number.isFinite(fallback) ? fallback : Number.NaN;
 }
 
 function formatCompassDir(deg: number): string {
@@ -123,6 +148,7 @@ function compassToDeg(dir: string): number | null {
 }
 
 export default function ConditionsScreen() {
+  const insets = useSafeAreaInsets();
   const { spots } = useFishing();
 
   const [tideForecast, setTideForecast] = useState<TideForecast | null>(null);
@@ -169,7 +195,10 @@ export default function ConditionsScreen() {
     const list = tideForecast?.predictions ?? [];
     if (list.length === 0) return null;
     const now = Date.now();
-    const upcoming = list.find((p) => parseNoaaTimestamp(p.time) > now);
+    const upcoming = list.find((p) => {
+      const ts = parseNoaaTimestamp(p.time);
+      return Number.isFinite(ts) && ts > now;
+    });
     const target = upcoming ?? list[0];
     const isRising = target.type === 'H';
     return {
@@ -430,7 +459,10 @@ export default function ConditionsScreen() {
             </Text>
             <Text style={styles.nextTideMeta}>
               {formatTideTime(nextTide.prediction.time)} •{' '}
-              {nextTide.prediction.heightFt.toFixed(1)} ft
+              {Number.isFinite(nextTide.prediction.heightFt)
+                ? nextTide.prediction.heightFt.toFixed(1)
+                : '--'}{' '}
+              ft
             </Text>
           </View>
         </View>
@@ -636,14 +668,18 @@ export default function ConditionsScreen() {
           <>
             <View style={styles.weatherSummaryRow}>
               <View style={styles.weatherStatBox}>
-                <Text style={styles.weatherBigVal}>{weatherForecast.airTempF}°F</Text>
-                <Text style={styles.weatherStatLabel}>{weatherForecast.weather}</Text>
+                <Text style={styles.weatherBigVal} numberOfLines={1} adjustsFontSizeToFit>
+                  {weatherForecast.airTempF}°F
+                </Text>
+                <Text style={styles.weatherStatLabel} numberOfLines={1}>
+                  {weatherForecast.weather}
+                </Text>
               </View>
               <View style={styles.weatherStatBox}>
-                <Text style={styles.weatherBigVal}>
+                <Text style={styles.weatherBigVal} numberOfLines={1} adjustsFontSizeToFit>
                   {weatherForecast.windSpeedMph} mph {weatherForecast.windDir}
                 </Text>
-                <Text style={styles.weatherStatLabel}>
+                <Text style={styles.weatherStatLabel} numberOfLines={1}>
                   Gusts {weatherForecast.windGustsMph} mph
                 </Text>
               </View>
@@ -652,13 +688,13 @@ export default function ConditionsScreen() {
             <View style={styles.sunRow}>
               <View style={styles.sunPill}>
                 <Ionicons name="sunny-outline" size={14} color={Colors.accent} />
-                <Text style={styles.sunText}>
+                <Text style={styles.sunText} numberOfLines={1}>
                   Sunrise {formatIsoClock(weatherForecast.sunrise)}
                 </Text>
               </View>
               <View style={styles.sunPill}>
                 <Ionicons name="moon-outline" size={14} color={Colors.primary} />
-                <Text style={styles.sunText}>
+                <Text style={styles.sunText} numberOfLines={1}>
                   Sunset {formatIsoClock(weatherForecast.sunset)}
                 </Text>
               </View>
@@ -776,7 +812,20 @@ export default function ConditionsScreen() {
         animationType="slide"
         onRequestClose={() => setWindyExpanded(false)}
       >
-        <View style={styles.windyModalContainer}>
+        <View
+          style={[
+            styles.windyModalContainer,
+            Platform.OS === 'web'
+              ? ({
+                  paddingTop: 'max(16px, env(safe-area-inset-top, 0px))',
+                  paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                } as unknown as Record<string, unknown>)
+              : {
+                  paddingTop: Math.max(16, insets.top),
+                  paddingBottom: insets.bottom,
+                },
+          ]}
+        >
           <View style={styles.windyModalHeader}>
             <Text style={styles.windyModalTitle}>Windy.com Live Map</Text>
             <Pressable
@@ -786,10 +835,26 @@ export default function ConditionsScreen() {
               <Ionicons name="close" size={22} color={Colors.text} />
             </Pressable>
           </View>
-          <WindyMapEmbed
-            url={windyUrl}
-            style={styles.windyModalWebView}
-          />
+          {windyError ? (
+            <View style={styles.windyOfflineBox}>
+              <Ionicons name="cloud-offline-outline" size={24} color={Colors.textMuted} />
+              <Text style={styles.windyOfflineText}>
+                Windy.com map is unavailable offline.
+              </Text>
+              <Pressable
+                onPress={() => setWindyError(false)}
+                style={styles.windyRetryBtn}
+              >
+                <Text style={styles.windyRetryText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <WindyMapEmbed
+              url={windyUrl}
+              style={styles.windyModalWebView}
+              onError={() => setWindyError(true)}
+            />
+          )}
         </View>
       </Modal>
 
@@ -1011,6 +1076,7 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
   },
   hourlySection: {
     gap: 6,
@@ -1229,7 +1295,6 @@ const styles = StyleSheet.create({
   windyModalContainer: {
     flex: 1,
     backgroundColor: Colors.bg,
-    paddingTop: Platform.OS === 'ios' ? 52 : 16,
   },
   windyModalHeader: {
     flexDirection: 'row',

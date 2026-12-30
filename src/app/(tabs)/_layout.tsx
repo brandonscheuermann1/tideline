@@ -1,15 +1,35 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../theme/colors';
 
 export default function TabsLayout() {
-  const isWebStandalone =
-    Platform.OS === 'web' &&
-    typeof window !== 'undefined' &&
-    ((window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
-      Boolean(window.matchMedia?.('(display-mode: standalone)').matches));
+  const insets = useSafeAreaInsets();
+  const [isWebStandalone, setIsWebStandalone] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const standalone =
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+    setIsWebStandalone(standalone);
+  }, []);
+
+  const nativeBottomPad = Math.max(insets.bottom, 10);
+  const nativeTabHeight = 58 + nativeBottomPad;
+
+  const webTabStyle = isWebStandalone
+    ? ({
+        height: 'auto',
+        minHeight: 64,
+        paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
+      } as Record<string, unknown>)
+    : {
+        height: 64,
+        paddingBottom: 10,
+      };
 
   return (
     <Tabs
@@ -31,9 +51,13 @@ export default function TabsLayout() {
           backgroundColor: Colors.surface,
           borderTopColor: Colors.border,
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' || isWebStandalone ? 84 : 66,
-          paddingBottom: Platform.OS === 'ios' || isWebStandalone ? 24 : 10,
           paddingTop: 8,
+          ...(Platform.OS === 'web'
+            ? webTabStyle
+            : {
+                height: nativeTabHeight,
+                paddingBottom: nativeBottomPad,
+              }),
         },
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,

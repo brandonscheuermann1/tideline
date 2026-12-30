@@ -19,6 +19,16 @@ export interface LoadedFishingData {
   conditions: ConditionsLog[];
 }
 
+function safeJsonParseArray<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function loadAllFishingData(): Promise<LoadedFishingData> {
   const initialized = await kvStore.getItem(KEYS.INITIALIZED);
   if (!initialized) {
@@ -42,9 +52,9 @@ export async function loadAllFishingData(): Promise<LoadedFishingData> {
   ]);
 
   return {
-    catches: catchesRaw[1] ? JSON.parse(catchesRaw[1]) : [],
-    spots: spotsRaw[1] ? JSON.parse(spotsRaw[1]) : [],
-    conditions: condsRaw[1] ? JSON.parse(condsRaw[1]) : [],
+    catches: safeJsonParseArray<CatchEntry>(catchesRaw[1]),
+    spots: safeJsonParseArray<FishingSpot>(spotsRaw[1]),
+    conditions: safeJsonParseArray<ConditionsLog>(condsRaw[1]),
   };
 }
 

@@ -10,13 +10,19 @@ import {
   Alert,
   Animated,
   FlatList,
+  KeyboardAvoidingView,
+  Linking,
   Modal,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MapView, {
   LongPressEvent,
   Marker,
@@ -79,6 +85,15 @@ const LIS_CACHED_KEY = 'tideline:lis_cached:v1';
 
 type ChartMode = 'ocean' | 'hybrid' | 'standard';
 
+function isValidCoord(lat: unknown, lon: unknown): lat is number {
+  return (
+    typeof lat === 'number' &&
+    typeof lon === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon)
+  );
+}
+
 export default function SpotsScreen() {
   const {
     spots,
@@ -108,6 +123,10 @@ export default function SpotsScreen() {
     };
   }, []);
 
+  const { width } = useWindowDimensions();
+  const isCompactScreen = width < 400;
+  const insets = useSafeAreaInsets();
+
   const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
   const [chartMode, setChartMode] = useState<ChartMode>('ocean');
   const [contours, setContours] = useState<ContourPolyline[]>([]);
@@ -117,6 +136,7 @@ export default function SpotsScreen() {
   );
   const [modalVisible, setModalVisible] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [locationDenied, setLocationDenied] = useState(false);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(
     null
   );
@@ -243,9 +263,13 @@ export default function SpotsScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (!isMounted || status !== 'granted') {
-          if (isMounted) setLocationReady(true);
+          if (isMounted) {
+            setLocationDenied(status !== 'granted');
+            setLocationReady(true);
+          }
           return;
         }
+        if (isMounted) setLocationDenied(false);
 
         // Immediately grab last-known or current position before showing the map
         const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 600_000 });
@@ -276,14 +300,18 @@ export default function SpotsScreen() {
           },
           (loc) => {
             if (!isMounted) return;
+            if (!isValidCoord(loc.coords.latitude, loc.coords.longitude)) return;
             const nextCoord = {
               latitude: loc.coords.latitude,
               longitude: loc.coords.longitude,
             };
+            setLocationDenied(false);
             setUserLocation(nextCoord);
 
             const mph =
-              typeof loc.coords.speed === 'number' && loc.coords.speed >= 0
+              typeof loc.coords.speed === 'number' &&
+              Number.isFinite(loc.coords.speed) &&
+              loc.coords.speed >= 0
                 ? Number((loc.coords.speed * 2.23694).toFixed(1))
                 : 0;
             setSpeedKts(mph);
@@ -291,11 +319,14 @@ export default function SpotsScreen() {
             // Use GPS course-over-ground when underway (> ~2.7 mph) so bow
             // strictly follows boat travel direction even if phone is sideways
             const moving =
-              typeof loc.coords.speed === 'number' && loc.coords.speed > 1.2;
+              typeof loc.coords.speed === 'number' &&
+              Number.isFinite(loc.coords.speed) &&
+              loc.coords.speed > 1.2;
             isMovingRef.current = moving;
             if (
               moving &&
               typeof loc.coords.heading === 'number' &&
+              Number.isFinite(loc.coords.heading) &&
               loc.coords.heading >= 0
             ) {
               setHeading(loc.coords.heading);
@@ -330,7 +361,9 @@ export default function SpotsScreen() {
           if (!isMounted || isMovingRef.current) return;
           const nextHeading =
             headingObj.trueHeading >= 0 ? headingObj.trueHeading : headingObj.magHeading;
-          setHeading(nextHeading);
+          if (Number.isFinite(nextHeading) && nextHeading >= 0) {
+            setHeading(nextHeading);
+          }
         });
         if (!isMounted) {
           headSub.remove();
@@ -339,6 +372,7 @@ export default function SpotsScreen() {
         headingSub = headSub;
       } catch {
         // Location or compass hardware may be unavailable on some devices/simulators
+        if (isMounted) setLocationReady(true);
       }
     };
 
@@ -455,6 +489,7 @@ export default function SpotsScreen() {
     let bestSq = Infinity;
 
     for (const spot of spots) {
+      if (!isValidCoord(spot.latitude, spot.longitude)) continue;
       const dLat = (spot.latitude - region.latitude) * 69;
       const dLon = (spot.longitude - region.longitude) * 52;
       const sq = dLat * dLat + dLon * dLon;
@@ -465,7 +500,13 @@ export default function SpotsScreen() {
     }
 
     for (const c of catches) {
-      if (c.latitude === undefined || c.longitude === undefined) continue;
+      if (
+        typeof c.latitude !== 'number' ||
+        typeof c.longitude !== 'number' ||
+        !isValidCoord(c.latitude, c.longitude)
+      ) {
+        continue;
+      }
       const dLat = (c.latitude - region.latitude) * 69;
       const dLon = (c.longitude - region.longitude) * 52;
       const sq = dLat * dLat + dLon * dLon;
@@ -552,6 +593,14 @@ export default function SpotsScreen() {
   };
 
   const handleMapRegionComplete = (region: Region) => {
+    if (
+      !Number.isFinite(region.latitude) ||
+      !Number.isFinite(region.longitude) ||
+      !Number.isFinite(region.latitudeDelta) ||
+      !Number.isFinite(region.longitudeDelta)
+    ) {
+      return;
+    }
     // Gently keep camera within Long Island Sound without locking iOS MapKit gestures
     const clampedLat = Math.max(
       LIS_BOUNDS.southWest.latitude,
@@ -633,6 +682,19 @@ export default function SpotsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tilesReady, chartMode]);
 
+  const showGpsUnavailableAlert = (message: string) => {
+    const isPerm =
+      locationDenied || /denied|permission|settings/i.test(message);
+    if (isPerm) {
+      Alert.alert('Location Permission Needed', message, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+      ]);
+    } else {
+      Alert.alert('GPS Unavailable', message);
+    }
+  };
+
   const handleCenterOnMe = async () => {
     if (followBoat) {
       setFollowBoat(false);
@@ -642,10 +704,11 @@ export default function SpotsScreen() {
     let target = userLocation;
     if (!target) {
       const { fix, error } = await getCurrentGpsFix();
-      if (error || !fix) {
-        Alert.alert('GPS Unavailable', error ?? 'Waiting for a live GPS fix.');
+      if (error || !fix || !isValidCoord(fix.latitude, fix.longitude)) {
+        showGpsUnavailableAlert(error ?? 'Waiting for a live GPS fix.');
         return;
       }
+      setLocationDenied(false);
       target = { latitude: fix.latitude, longitude: fix.longitude };
       setUserLocation(target);
     }
@@ -733,6 +796,7 @@ export default function SpotsScreen() {
       measurePinB.latitude,
       measurePinB.longitude
     );
+    if (!Number.isFinite(distanceMiles)) return '0 ft';
     if (distanceMiles < 0.1) {
       return `${Math.round(distanceMiles * 5280)} ft`;
     }
@@ -797,10 +861,11 @@ export default function SpotsScreen() {
     setGpsLoading(true);
     const { fix, error } = await getCurrentGpsFix();
     setGpsLoading(false);
-    if (error || !fix) {
-      Alert.alert('GPS Unavailable', error ?? 'Could not acquire GPS fix.');
+    if (error || !fix || !isValidCoord(fix.latitude, fix.longitude)) {
+      showGpsUnavailableAlert(error ?? 'Could not acquire GPS fix.');
       return;
     }
+    setLocationDenied(false);
     setPinCoords({ latitude: fix.latitude, longitude: fix.longitude });
     setModalVisible(true);
   };
@@ -856,11 +921,15 @@ export default function SpotsScreen() {
   return (
     <View style={styles.container}>
       {/* Top Toolbar */}
-      <View style={styles.toolbar}>
+      <View style={[styles.toolbar, isCompactScreen && styles.toolbarCompact]}>
         <View style={styles.toggleGroup}>
           <Pressable
             onPress={() => setViewMode('map')}
-            style={[styles.toggleBtn, viewMode === 'map' && styles.toggleBtnActive]}
+            style={[
+              styles.toggleBtn,
+              isCompactScreen && styles.toggleBtnCompact,
+              viewMode === 'map' && styles.toggleBtnActive,
+            ]}
           >
             <Ionicons
               name="map"
@@ -875,7 +944,11 @@ export default function SpotsScreen() {
           </Pressable>
           <Pressable
             onPress={() => setViewMode('list')}
-            style={[styles.toggleBtn, viewMode === 'list' && styles.toggleBtnActive]}
+            style={[
+              styles.toggleBtn,
+              isCompactScreen && styles.toggleBtnCompact,
+              viewMode === 'list' && styles.toggleBtnActive,
+            ]}
           >
             <Ionicons
               name="list"
@@ -893,7 +966,11 @@ export default function SpotsScreen() {
         <Pressable
           onPress={handleDropGpsSpot}
           disabled={gpsLoading}
-          style={({ pressed }) => [styles.addSpotBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.addSpotBtn,
+            isCompactScreen && styles.addSpotBtnCompact,
+            pressed && styles.pressed,
+          ]}
         >
           {gpsLoading ? (
             <ActivityIndicator size="small" color={Colors.chipActiveText} />
@@ -1027,18 +1104,22 @@ export default function SpotsScreen() {
                   );
                 })}
               {showCurrentsLayer &&
-                currentVectors.map((vec) => {
-                  const currentMph = Number((vec.speedKts * 1.15078).toFixed(1));
-                  return (
-                    <Marker
-                      key={vec.stationId}
-                      coordinate={{ latitude: vec.latitude, longitude: vec.longitude }}
-                      rotation={vec.directionDeg}
-                      flat
-                      anchor={{ x: 0.5, y: 0.5 }}
-                      tracksViewChanges={false}
-                      zIndex={8}
-                    >
+                currentVectors
+                  .filter((vec) => isValidCoord(vec.latitude, vec.longitude))
+                  .map((vec) => {
+                    const safeSpeedKts = Number.isFinite(vec.speedKts) ? vec.speedKts : 0;
+                    const safeDir = Number.isFinite(vec.directionDeg) ? vec.directionDeg : 0;
+                    const currentMph = Number((safeSpeedKts * 1.15078).toFixed(1));
+                    return (
+                      <Marker
+                        key={vec.stationId}
+                        coordinate={{ latitude: vec.latitude, longitude: vec.longitude }}
+                        rotation={safeDir}
+                        flat
+                        anchor={{ x: 0.5, y: 0.5 }}
+                        tracksViewChanges={false}
+                        zIndex={8}
+                      >
                       <View style={styles.currentArrowWrap}>
                         <View
                           style={[
@@ -1133,10 +1214,10 @@ export default function SpotsScreen() {
                   </Marker>
                 </>
               )}
-            {userLocation && (
+            {userLocation && isValidCoord(userLocation.latitude, userLocation.longitude) && (
               <Marker
                 coordinate={userLocation}
-                rotation={heading}
+                rotation={Number.isFinite(heading) ? heading : 0}
                 flat
                 anchor={{ x: 0.5, y: 0.5 }}
                 tracksViewChanges={false}
@@ -1149,7 +1230,9 @@ export default function SpotsScreen() {
                 </View>
               </Marker>
             )}
-            {spots.map((spot) => {
+            {spots
+              .filter((spot) => isValidCoord(spot.latitude, spot.longitude))
+              .map((spot) => {
               const cat = spot.category ?? 'spot';
               return (
                 <Marker
@@ -1188,7 +1271,7 @@ export default function SpotsScreen() {
               );
             })}
             {catches
-              .filter((c) => c.latitude !== undefined && c.longitude !== undefined)
+              .filter((c) => isValidCoord(c.latitude, c.longitude))
               .map((c) => (
                 <Marker
                   key={c.id}
@@ -1211,18 +1294,23 @@ export default function SpotsScreen() {
             ]}
             pointerEvents="none"
           >
-            {(depthLoading || nearestPinLabel || (depthReading && !depthReading.isLand)) && (
+            {(depthLoading ||
+              nearestPinLabel ||
+              (depthReading && !depthReading.isLand && Number.isFinite(depthReading.actualDepthFt))) && (
               <View style={styles.depthBadge}>
                 {nearestPinLabel && (
                   <Text style={styles.depthBadgeMark} numberOfLines={1}>
                     {nearestPinLabel}
                   </Text>
                 )}
-                {depthReading && !depthReading.isLand ? (
+                {depthReading &&
+                !depthReading.isLand &&
+                Number.isFinite(depthReading.actualDepthFt) ? (
                   <Text style={styles.depthBadgeMain}>
                     {depthReading.actualDepthFt} ft
                     {depthReading.tideOffsetFt !== null &&
-                    depthReading.tideOffsetFt !== undefined
+                    depthReading.tideOffsetFt !== undefined &&
+                    Number.isFinite(depthReading.tideOffsetFt)
                       ? ` (${depthReading.tideOffsetFt >= 0 ? '+' : ''}${depthReading.tideOffsetFt})`
                       : ''}
                   </Text>
@@ -1237,126 +1325,148 @@ export default function SpotsScreen() {
               <View style={styles.crosshairDot} />
             </View>
           </Animated.View>
-          {/* Chart Layer Switcher */}
-          <View style={styles.chartBar}>
-            {(
-              [
-                { id: 'ocean', label: 'LIS Relief + Contours' },
-                { id: 'hybrid', label: 'Satellite + Buoys' },
-                { id: 'standard', label: 'Standard' },
-              ] as const
-            ).map((opt) => {
-              const active = chartMode === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  onPress={() => setChartMode(opt.id)}
-                  style={[styles.chartPill, active && styles.chartPillActive]}
-                >
-                  <Text
+
+          {/* Top HUD Container (prevents chart bar & speed/layer controls from overlapping on small screens) */}
+          <View style={styles.topHudOverlay} pointerEvents="box-none">
+            <View style={styles.chartBar}>
+              {(
+                [
+                  { id: 'ocean', label: isCompactScreen ? 'LIS Relief' : 'LIS Relief + Contours' },
+                  { id: 'hybrid', label: isCompactScreen ? 'Satellite' : 'Satellite + Buoys' },
+                  { id: 'standard', label: 'Standard' },
+                ] as const
+              ).map((opt) => {
+                const active = chartMode === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setChartMode(opt.id)}
                     style={[
-                      styles.chartPillText,
-                      active && styles.chartPillTextActive,
+                      styles.chartPill,
+                      isCompactScreen && styles.chartPillCompact,
+                      active && styles.chartPillActive,
                     ]}
                   >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Speed & Heading HUD Pill (Top-Left under chart bar) */}
-          {userLocation && (
-            <View style={styles.speedHud}>
-              <Ionicons name="speedometer-outline" size={14} color={Colors.primary} />
-              <Text style={styles.speedHudText}>
-                {speedKts.toFixed(1)} mph • {Math.round(heading)}°
-              </Text>
+                    <Text
+                      style={[
+                        styles.chartPillText,
+                        isCompactScreen && styles.chartPillTextCompact,
+                        active && styles.chartPillTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
-          )}
 
-          {/* Layer Filter & Measure Buttons (Top-Right under chart bar) */}
-          <Pressable
-            onPress={() => setShowLayerMenu((v) => !v)}
-            style={({ pressed }) => [
-              styles.layersToggleBtn,
-              showLayerMenu && styles.layersToggleBtnActive,
-              pressed && styles.pressed,
-            ]}
-            accessibilityLabel="Map Layers"
-          >
-            <Ionicons
-              name="layers-outline"
-              size={18}
-              color={showLayerMenu ? Colors.chipActiveText : Colors.text}
-            />
-          </Pressable>
+            <View style={styles.hudSecondRow} pointerEvents="box-none">
+              <View style={styles.hudLeftCol} pointerEvents="box-none">
+                {userLocation ? (
+                  <View style={styles.speedHud}>
+                    <Ionicons name="speedometer-outline" size={14} color={Colors.primary} />
+                    <Text style={styles.speedHudText}>
+                      {(Number.isFinite(speedKts) ? speedKts : 0).toFixed(1)} mph •{' '}
+                      {Number.isFinite(heading) ? Math.round(heading) : 0}°
+                    </Text>
+                  </View>
+                ) : locationDenied ? (
+                  <Pressable
+                    onPress={() => Linking.openSettings().catch(() => {})}
+                    style={styles.gpsDeniedPill}
+                  >
+                    <Ionicons name="location-outline" size={13} color={Colors.accent} />
+                    <Text style={styles.gpsDeniedText}>GPS off • Enable in Settings</Text>
+                  </Pressable>
+                ) : null}
+              </View>
 
-          <Pressable
-            onPress={handleToggleMeasure}
-            style={({ pressed }) => [
-              styles.measureToggleBtn,
-              measureActive && styles.measureToggleBtnActive,
-              pressed && styles.pressed,
-            ]}
-            accessibilityLabel="Measure Distance"
-          >
-            <Ionicons
-              name="resize-outline"
-              size={18}
-              color={measureActive ? Colors.chipActiveText : Colors.accent}
-            />
-          </Pressable>
-
-          {showLayerMenu && (
-            <View style={styles.layerMenuCard}>
-              <Text style={styles.layerMenuTitle}>Map Layers</Text>
-              {[
-                {
-                  label: 'Tidal Currents',
-                  active: showCurrentsLayer,
-                  toggle: () => setShowCurrentsLayer((v) => !v),
-                },
-                {
-                  label: 'Depth Contours',
-                  active: showContoursLayer,
-                  toggle: () => setShowContoursLayer((v) => !v),
-                },
-                {
-                  label: 'USCG Buoys & Lights',
-                  active: showBuoysLayer,
-                  toggle: () => setShowBuoysLayer((v) => !v),
-                },
-                {
-                  label: 'Wrecks & Rocks',
-                  active: showHazardsLayer,
-                  toggle: () => setShowHazardsLayer((v) => !v),
-                },
-              ].map((item) => (
+              <View style={styles.hudRightCol} pointerEvents="box-none">
                 <Pressable
-                  key={item.label}
-                  onPress={item.toggle}
-                  style={styles.layerMenuRow}
+                  onPress={() => setShowLayerMenu((v) => !v)}
+                  style={({ pressed }) => [
+                    styles.layersToggleBtn,
+                    showLayerMenu && styles.layersToggleBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityLabel="Map Layers"
                 >
-                  <Text style={styles.layerMenuLabel}>{item.label}</Text>
                   <Ionicons
-                    name={item.active ? 'checkbox' : 'square-outline'}
-                    size={20}
-                    color={item.active ? Colors.primary : Colors.textMuted}
+                    name="layers-outline"
+                    size={18}
+                    color={showLayerMenu ? Colors.chipActiveText : Colors.text}
                   />
                 </Pressable>
-              ))}
+
+                <Pressable
+                  onPress={handleToggleMeasure}
+                  style={({ pressed }) => [
+                    styles.measureToggleBtn,
+                    measureActive && styles.measureToggleBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityLabel="Measure Distance"
+                >
+                  <Ionicons
+                    name="resize-outline"
+                    size={18}
+                    color={measureActive ? Colors.chipActiveText : Colors.accent}
+                  />
+                </Pressable>
+
+                {showLayerMenu && (
+                  <View style={styles.layerMenuCard}>
+                    <Text style={styles.layerMenuTitle}>Map Layers</Text>
+                    {[
+                      {
+                        label: 'Tidal Currents',
+                        active: showCurrentsLayer,
+                        toggle: () => setShowCurrentsLayer((v) => !v),
+                      },
+                      {
+                        label: 'Depth Contours',
+                        active: showContoursLayer,
+                        toggle: () => setShowContoursLayer((v) => !v),
+                      },
+                      {
+                        label: 'USCG Buoys & Lights',
+                        active: showBuoysLayer,
+                        toggle: () => setShowBuoysLayer((v) => !v),
+                      },
+                      {
+                        label: 'Wrecks & Rocks',
+                        active: showHazardsLayer,
+                        toggle: () => setShowHazardsLayer((v) => !v),
+                      },
+                    ].map((item) => (
+                      <Pressable
+                        key={item.label}
+                        onPress={item.toggle}
+                        style={styles.layerMenuRow}
+                      >
+                        <Text style={styles.layerMenuLabel}>{item.label}</Text>
+                        <Ionicons
+                          name={item.active ? 'checkbox' : 'square-outline'}
+                          size={20}
+                          color={item.active ? Colors.primary : Colors.textMuted}
+                        />
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
             </View>
-          )}
+          </View>
 
           {/* Bottom-Left Controls: Drift Track & Download LIS */}
-          <View style={styles.bottomLeftCol}>
+          <View style={[styles.bottomLeftCol, isCompactScreen && styles.bottomLeftColCompact]}>
             <View style={styles.driftRow}>
               <Pressable
                 onPress={() => setRecordingDrift((v) => !v)}
                 style={({ pressed }) => [
                   styles.driftBtn,
+                  isCompactScreen && styles.bottomBtnCompact,
                   recordingDrift && styles.driftBtnActive,
                   pressed && styles.pressed,
                 ]}
@@ -1372,7 +1482,7 @@ export default function SpotsScreen() {
                     recordingDrift && styles.driftBtnTextActive,
                   ]}
                 >
-                  {recordingDrift ? 'Recording Drift' : 'Record Drift'}
+                  {recordingDrift ? 'Recording' : 'Record Drift'}
                 </Text>
               </Pressable>
 
@@ -1392,6 +1502,7 @@ export default function SpotsScreen() {
                 onPress={handlePredownloadLis}
                 style={({ pressed }) => [
                   styles.downloadBtnInline,
+                  isCompactScreen && styles.bottomBtnCompact,
                   pressed && styles.pressed,
                 ]}
               >
@@ -1416,11 +1527,15 @@ export default function SpotsScreen() {
             )}
           </View>
 
-          <View style={styles.mapActionsCol}>
+          <View style={[styles.mapActionsCol, isCompactScreen && styles.mapActionsColCompact]}>
             <Pressable
               onPress={handlePinAtCrosshair}
               accessibilityLabel="Pin Crosshair"
-              style={({ pressed }) => [styles.pinHereBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.pinHereBtn,
+                isCompactScreen && styles.bottomBtnCompact,
+                pressed && styles.pressed,
+              ]}
             >
               <Ionicons name="pin" size={18} color={Colors.chipActiveText} />
               <Text style={styles.pinHereText}>Pin Spot</Text>
@@ -1431,6 +1546,7 @@ export default function SpotsScreen() {
               accessibilityLabel="Center on Me"
               style={({ pressed }) => [
                 styles.centerBtn,
+                isCompactScreen && styles.bottomBtnCompact,
                 followBoat && styles.centerBtnActive,
                 pressed && styles.pressed,
               ]}
@@ -1461,116 +1577,129 @@ export default function SpotsScreen() {
               setEditingSpotName('');
             }}
           >
-            <View style={styles.renameModalOverlay}>
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              style={styles.renameModalOverlay}
+            >
               <View style={styles.renameModalCard}>
-                <View style={styles.modalHeader}>
-                  <View>
-                    <Text style={styles.modalTitle}>Spot Details</Text>
-                    {editingSpotId && (
-                      <Text style={styles.spotCountSub}>
-                        {catchCountBySpot[editingSpotId] || 0} catches logged here
-                      </Text>
-                    )}
+                <ScrollView
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  bounces={false}
+                  contentContainerStyle={styles.modalScrollInner}
+                >
+                  <View style={styles.modalHeader}>
+                    <View>
+                      <Text style={styles.modalTitle}>Spot Details</Text>
+                      {editingSpotId && (
+                        <Text style={styles.spotCountSub}>
+                          {catchCountBySpot[editingSpotId] || 0} catches logged here
+                        </Text>
+                      )}
+                    </View>
+                    <Pressable
+                      onPress={() => {
+                        setEditingSpotId(null);
+                        setEditingSpotName('');
+                      }}
+                      hitSlop={8}
+                    >
+                      <Ionicons name="close" size={22} color={Colors.textSecondary} />
+                    </Pressable>
                   </View>
-                  <Pressable
-                    onPress={() => {
-                      setEditingSpotId(null);
-                      setEditingSpotName('');
-                    }}
-                    hitSlop={8}
-                  >
-                    <Ionicons name="close" size={22} color={Colors.textSecondary} />
-                  </Pressable>
-                </View>
 
-                <TextInput
-                  style={styles.input}
-                  value={editingSpotName}
-                  onChangeText={setEditingSpotName}
-                  placeholder="Enter pin name..."
-                  placeholderTextColor={Colors.textMuted}
-                  autoFocus
-                  selectTextOnFocus
-                  returnKeyType="done"
-                  onSubmitEditing={handleSaveInlineRename}
-                />
+                  <TextInput
+                    style={styles.input}
+                    value={editingSpotName}
+                    onChangeText={setEditingSpotName}
+                    placeholder="Enter pin name..."
+                    placeholderTextColor={Colors.textMuted}
+                    autoFocus
+                    selectTextOnFocus
+                    returnKeyType="done"
+                    onSubmitEditing={handleSaveInlineRename}
+                  />
 
-                <View style={styles.pinTypeRow}>
-                  {(
-                    [
-                      { id: 'spot', label: 'Spot', symbol: '●' },
-                      { id: 'rock', label: 'Rock', symbol: '*' },
-                      { id: 'wreck', label: 'Wreck', symbol: '✕' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = editingSpotCategory === opt.id;
-                    return (
-                      <Pressable
-                        key={opt.id}
-                        onPress={() => setEditingSpotCategory(opt.id)}
-                        style={[
-                          styles.pinTypePill,
-                          active && styles.pinTypePillActive,
-                        ]}
-                      >
-                        <Text
+                  <View style={styles.pinTypeRow}>
+                    {(
+                      [
+                        { id: 'spot', label: 'Spot', symbol: '●' },
+                        { id: 'rock', label: 'Rock', symbol: '*' },
+                        { id: 'wreck', label: 'Wreck', symbol: '✕' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = editingSpotCategory === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => setEditingSpotCategory(opt.id)}
                           style={[
-                            styles.pinTypeText,
-                            active && styles.pinTypeTextActive,
+                            styles.pinTypePill,
+                            active && styles.pinTypePillActive,
                           ]}
                         >
-                          {opt.symbol} {opt.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                          <Text
+                            style={[
+                              styles.pinTypeText,
+                              active && styles.pinTypeTextActive,
+                            ]}
+                          >
+                            {opt.symbol} {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
 
-                {editingSpotId && (
-                  <Pressable
-                    onPress={() => {
-                      const target = spots.find((s) => s.id === editingSpotId);
-                      setEditingSpotId(null);
-                      setEditingSpotName('');
-                      if (target) handleLogHere(target);
-                    }}
-                    style={styles.logCatchPinBtn}
-                  >
-                    <Ionicons name="add-circle" size={18} color={Colors.primary} />
-                    <Text style={styles.logCatchPinText}>Log Catch Here</Text>
-                  </Pressable>
-                )}
+                  {editingSpotId && (
+                    <Pressable
+                      onPress={() => {
+                        const target = spots.find((s) => s.id === editingSpotId);
+                        setEditingSpotId(null);
+                        setEditingSpotName('');
+                        if (target) handleLogHere(target);
+                      }}
+                      style={styles.logCatchPinBtn}
+                    >
+                      <Ionicons name="add-circle" size={18} color={Colors.primary} />
+                      <Text style={styles.logCatchPinText}>Log Catch Here</Text>
+                    </Pressable>
+                  )}
 
-                <View style={styles.renameBtnRow}>
-                  <Pressable
-                    onPress={() => {
-                      const target = spots.find((s) => s.id === editingSpotId);
-                      setEditingSpotId(null);
-                      setEditingSpotName('');
-                      if (target) handleDeleteSpot(target);
-                    }}
-                    style={styles.renameDeleteBtn}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={Colors.danger} />
-                    <Text style={styles.renameDeleteText}>Delete</Text>
-                  </Pressable>
+                  <View style={styles.renameBtnRow}>
+                    <Pressable
+                      onPress={() => {
+                        const target = spots.find((s) => s.id === editingSpotId);
+                        setEditingSpotId(null);
+                        setEditingSpotName('');
+                        if (target) handleDeleteSpot(target);
+                      }}
+                      style={styles.renameDeleteBtn}
+                    >
+                      <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                      <Text style={styles.renameDeleteText}>Delete</Text>
+                    </Pressable>
 
-                  <Pressable
-                    onPress={handleSaveInlineRename}
-                    style={styles.renameSaveBtn}
-                  >
-                    <Text style={styles.renameSaveText}>Save Pin</Text>
-                  </Pressable>
-                </View>
+                    <Pressable
+                      onPress={handleSaveInlineRename}
+                      style={styles.renameSaveBtn}
+                    >
+                      <Text style={styles.renameSaveText}>Save Pin</Text>
+                    </Pressable>
+                  </View>
+                </ScrollView>
               </View>
-            </View>
+            </KeyboardAvoidingView>
           </Modal>
         </View>
       ) : (
         <FlatList
           data={spots}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(32, insets.bottom + 16) },
+          ]}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="location-outline" size={42} color={Colors.textMuted} />
@@ -1623,58 +1752,73 @@ export default function SpotsScreen() {
         transparent
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Save Fishing Spot</Text>
-              <Pressable onPress={() => setModalVisible(false)}>
-                <Ionicons name="close" size={24} color={Colors.textSecondary} />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
+          <View
+            style={[
+              styles.modalCard,
+              { paddingBottom: Math.max(20, insets.bottom + 12) },
+            ]}
+          >
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+              contentContainerStyle={styles.modalScrollInner}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Save Fishing Spot</Text>
+                <Pressable onPress={() => setModalVisible(false)}>
+                  <Ionicons name="close" size={24} color={Colors.textSecondary} />
+                </Pressable>
+              </View>
+
+              {pinCoords && (
+                <Text style={styles.coordsLabel}>
+                  GPS: {formatCoords(pinCoords.latitude, pinCoords.longitude)}
+                </Text>
+              )}
+
+              <TextInput
+                style={styles.input}
+                placeholder="Spot name (e.g. South Inlet Sandbar)"
+                placeholderTextColor={Colors.textMuted}
+                value={spotName}
+                onChangeText={setSpotName}
+              />
+
+              <Text style={styles.fieldHint}>Water Type</Text>
+              <ChipSelector
+                options={WATER_TYPES}
+                selected={waterType}
+                onSelect={setWaterType}
+              />
+
+              <TextInput
+                style={styles.input}
+                placeholder="Structure (e.g. Reef, drop-off, dock pilings)"
+                placeholderTextColor={Colors.textMuted}
+                value={structure}
+                onChangeText={setStructure}
+              />
+
+              <TextInput
+                style={[styles.input, styles.notesInput]}
+                placeholder="Notes (best tide, wind direction, hazards...)"
+                placeholderTextColor={Colors.textMuted}
+                value={notes}
+                onChangeText={setNotes}
+                multiline
+              />
+
+              <Pressable onPress={handleSaveSpot} style={styles.saveBtn}>
+                <Text style={styles.saveBtnText}>Save Spot Offline</Text>
               </Pressable>
-            </View>
-
-            {pinCoords && (
-              <Text style={styles.coordsLabel}>
-                GPS: {formatCoords(pinCoords.latitude, pinCoords.longitude)}
-              </Text>
-            )}
-
-            <TextInput
-              style={styles.input}
-              placeholder="Spot name (e.g. South Inlet Sandbar)"
-              placeholderTextColor={Colors.textMuted}
-              value={spotName}
-              onChangeText={setSpotName}
-            />
-
-            <Text style={styles.fieldHint}>Water Type</Text>
-            <ChipSelector
-              options={WATER_TYPES}
-              selected={waterType}
-              onSelect={setWaterType}
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Structure (e.g. Reef, drop-off, dock pilings)"
-              placeholderTextColor={Colors.textMuted}
-              value={structure}
-              onChangeText={setStructure}
-            />
-
-            <TextInput
-              style={[styles.input, styles.notesInput]}
-              placeholder="Notes (best tide, wind direction, hazards...)"
-              placeholderTextColor={Colors.textMuted}
-              value={notes}
-              onChangeText={setNotes}
-              multiline
-            />
-
-            <Pressable onPress={handleSaveSpot} style={styles.saveBtn}>
-              <Text style={styles.saveBtnText}>Save Spot Offline</Text>
-            </Pressable>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -1692,6 +1836,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
+  toolbarCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
   toggleGroup: {
     flexDirection: 'row',
     backgroundColor: Colors.bg,
@@ -1707,6 +1855,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
+  },
+  toggleBtnCompact: {
+    paddingHorizontal: 9,
+    gap: 4,
   },
   toggleBtnActive: {
     backgroundColor: Colors.primary,
@@ -1729,6 +1881,11 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 18,
   },
+  addSpotBtnCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 4,
+  },
   addSpotText: {
     color: Colors.chipActiveText,
     fontSize: 13,
@@ -1748,14 +1905,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  chartBar: {
+  topHudOverlay: {
     position: 'absolute',
-    top: 12,
-    left: 14,
-    right: 14,
+    top: 10,
+    left: 12,
+    right: 12,
+    gap: 8,
+  },
+  chartBar: {
     flexDirection: 'row',
     gap: 6,
     justifyContent: 'center',
+    flexWrap: 'wrap',
   },
   chartPill: {
     backgroundColor: 'rgba(9, 21, 33, 0.88)',
@@ -1764,6 +1925,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 16,
+  },
+  chartPillCompact: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
   },
   chartPillActive: {
     backgroundColor: Colors.primary,
@@ -1774,9 +1939,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  chartPillTextCompact: {
+    fontSize: 11,
+  },
   chartPillTextActive: {
     color: Colors.chipActiveText,
     fontWeight: '800',
+  },
+  hudSecondRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  hudLeftCol: {
+    flexShrink: 1,
+    paddingRight: 8,
+  },
+  hudRightCol: {
+    position: 'relative',
+    alignItems: 'flex-end',
+    gap: 8,
   },
   userBoatHalo: {
     width: 34,
@@ -1962,9 +2144,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   speedHud: {
-    position: 'absolute',
-    top: 56,
-    left: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -1981,10 +2160,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  gpsDeniedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(9, 21, 33, 0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  gpsDeniedText: {
+    color: Colors.accent,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   layersToggleBtn: {
-    position: 'absolute',
-    top: 56,
-    right: 14,
     width: 38,
     height: 38,
     borderRadius: 19,
@@ -1999,9 +2191,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
   },
   measureToggleBtn: {
-    position: 'absolute',
-    top: 102,
-    right: 14,
     width: 38,
     height: 38,
     borderRadius: 19,
@@ -2076,8 +2265,8 @@ const styles = StyleSheet.create({
   },
   layerMenuCard: {
     position: 'absolute',
-    top: 100,
-    right: 14,
+    top: 0,
+    right: 46,
     width: 205,
     backgroundColor: 'rgba(17, 34, 51, 0.96)',
     borderRadius: 14,
@@ -2109,6 +2298,14 @@ const styles = StyleSheet.create({
     bottom: 18,
     alignItems: 'flex-start',
     gap: 8,
+  },
+  bottomLeftColCompact: {
+    left: 10,
+    bottom: 14,
+  },
+  bottomBtnCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   driftRow: {
     flexDirection: 'row',
@@ -2166,6 +2363,10 @@ const styles = StyleSheet.create({
     bottom: 18,
     alignItems: 'flex-end',
     gap: 8,
+  },
+  mapActionsColCompact: {
+    right: 10,
+    bottom: 14,
   },
   downloadBtnText: {
     color: Colors.text,
@@ -2293,12 +2494,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   renameModalCard: {
+    maxHeight: '85%',
     backgroundColor: Colors.surface,
     borderRadius: 18,
     padding: 18,
-    gap: 14,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  modalScrollInner: {
+    gap: 12,
   },
   renameBtnRow: {
     flexDirection: 'row',
@@ -2424,11 +2628,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalCard: {
+    maxHeight: '88%',
     backgroundColor: Colors.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 20,
-    gap: 12,
     borderTopWidth: 1,
     borderColor: Colors.border,
   },

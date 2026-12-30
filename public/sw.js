@@ -13,7 +13,10 @@ const TILE_HOSTS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(APP_CACHE).then((cache) => cache.addAll(['/', '/manifest.json']))
+    caches
+      .open(APP_CACHE)
+      .then((cache) => cache.addAll(['/', '/manifest.json']))
+      .catch(() => {})
   );
   self.skipWaiting();
 });
@@ -32,12 +35,16 @@ self.addEventListener('activate', (event) => {
 });
 
 async function trimTileCache(cache) {
-  const keys = await cache.keys();
-  if (keys.length > MAX_CACHED_TILES) {
-    const excess = keys.length - MAX_CACHED_TILES;
-    for (let i = 0; i < excess; i += 1) {
-      await cache.delete(keys[i]);
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_TILES) {
+      const excess = keys.length - MAX_CACHED_TILES;
+      for (let i = 0; i < excess; i += 1) {
+        await cache.delete(keys[i]);
+      }
     }
+  } catch {
+    // Ignore cache trim errors under storage pressure
   }
 }
 
@@ -45,10 +52,18 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
-  const url = new URL(request.url);
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // Only handle HTTP(S) requests
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
   // Cache viewed map tiles (cache-first, offline fallback)
-  if (TILE_HOSTS.some((host) => url.hostname.includes(host))) {
+  if (TILE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
@@ -56,8 +71,10 @@ self.addEventListener('fetch', (event) => {
         try {
           const response = await fetch(request);
           if (response.ok || response.type === 'opaque') {
-            cache.put(request, response.clone());
-            trimTileCache(cache).catch(() => {});
+            cache
+              .put(request, response.clone())
+              .then(() => trimTileCache(cache))
+              .catch(() => {});
           }
           return response;
         } catch {
@@ -74,11 +91,21 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(
         fetch(request)
           .then((response) => {
-            const copy = response.clone();
-            caches.open(APP_CACHE).then((c) => c.put(request, copy));
+            if (response.ok) {
+              const copy = response.clone();
+              caches
+                .open(APP_CACHE)
+                .then((c) => c.put(request, copy))
+                .catch(() => {});
+            }
             return response;
           })
-          .catch(() => caches.match('/') || caches.match(request))
+          .catch(async () => {
+            const cachedReq = await caches.match(request);
+            if (cachedReq) return cachedReq;
+            const cachedRoot = await caches.match('/');
+            return cachedRoot || Response.error();
+          })
       );
       return;
     }
@@ -88,11 +115,14 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(APP_CACHE).then((c) => c.put(request, copy));
+            caches
+              .open(APP_CACHE)
+              .then((c) => c.put(request, copy))
+              .catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => (await caches.match(request)) || Response.error())
     );
   }
 });

@@ -212,7 +212,7 @@ export default function TrendsScreen() {
 
     const weights = filteredCatches
       .map((c) => c.weightLbs)
-      .filter((w): w is number => typeof w === 'number' && !Number.isNaN(w) && w > 0);
+      .filter((w): w is number => typeof w === 'number' && Number.isFinite(w) && w > 0);
 
     const weightSummary = summarizeNumbers(weights);
     return {
@@ -255,9 +255,10 @@ export default function TrendsScreen() {
     const counts = TIME_BUCKETS.map(() => 0);
     let validCount = 0;
     for (const c of filteredCatches) {
+      if (!c.caughtAt) continue;
       const d = new Date(c.caughtAt);
+      if (Number.isNaN(d.getTime())) continue;
       const hour = d.getHours();
-      if (Number.isNaN(hour)) continue;
       const idx = TIME_BUCKETS.findIndex((b) => b.matches(hour));
       if (idx >= 0) {
         counts[idx] += 1;
@@ -374,7 +375,7 @@ export default function TrendsScreen() {
   const tempBandsBreakdown = useMemo(() => {
     const temps = filteredCatches
       .map((c) => c.conditions?.waterTempF)
-      .filter((t): t is number => typeof t === 'number' && !Number.isNaN(t));
+      .filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
     const loggedCount = temps.length;
     if (loggedCount === 0) {
       return { loggedCount: 0, maxCount: 0, rows: [] };
@@ -466,9 +467,9 @@ export default function TrendsScreen() {
     const winds: number[] = [];
     for (const c of filteredCatches) {
       const t = c.conditions?.waterTempF;
-      if (typeof t === 'number' && !Number.isNaN(t)) temps.push(t);
+      if (typeof t === 'number' && Number.isFinite(t)) temps.push(t);
       const w = c.conditions?.windSpeedMph;
-      if (typeof w === 'number' && !Number.isNaN(w) && w >= 0) winds.push(w);
+      if (typeof w === 'number' && Number.isFinite(w) && w >= 0) winds.push(w);
     }
     return {
       waterTemp: summarizeNumbers(temps),
@@ -480,7 +481,10 @@ export default function TrendsScreen() {
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const counts = new Array<number>(12).fill(0);
     for (const c of filteredCatches) {
-      const m = new Date(c.caughtAt).getMonth();
+      if (!c.caughtAt) continue;
+      const d = new Date(c.caughtAt);
+      if (Number.isNaN(d.getTime())) continue;
+      const m = d.getMonth();
       if (Number.isFinite(m) && m >= 0 && m < 12) {
         counts[m] += 1;
       }

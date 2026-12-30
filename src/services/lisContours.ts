@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './netUtils';
+
 export interface Region {
   latitude: number;
   longitude: number;
@@ -64,6 +66,14 @@ export async function fetchLisContoursForRegion(
   region: Region,
   signal?: AbortSignal
 ): Promise<ContourViewportData> {
+  if (
+    !Number.isFinite(region.latitude) ||
+    !Number.isFinite(region.longitude) ||
+    !Number.isFinite(region.latitudeDelta) ||
+    !Number.isFinite(region.longitudeDelta)
+  ) {
+    return { polylines: [], labels: [] };
+  }
   // Only fetch detailed contours when zoomed in enough to read them cleanly
   if (region.latitudeDelta > 0.45) {
     return { polylines: [], labels: [] };
@@ -97,50 +107,57 @@ export async function fetchLisContoursForRegion(
     f: 'json',
   });
 
-  const res = await fetch(`${LIS_CONTOURS_URL}?${params.toString()}`, { signal });
-  if (!res.ok) return { polylines: [], labels: [] };
-
-  const json = (await res.json()) as { features?: ArcGisFeature[] };
-  const features = json?.features ?? [];
-
-  const polylines: ContourPolyline[] = [];
-  const labels: ContourLabel[] = [];
-  const showLabels = region.latitudeDelta <= 0.14;
-
-  for (const feat of features) {
-    const idBase = feat.attributes?.OBJECTID;
-    const depthM = feat.attributes?.DEPTH_M ?? 0;
-    const paths = feat.geometry?.paths ?? [];
-
-    paths.forEach((path, idx) => {
-      if (path.length < 2) return;
-      const coords = path.map(([lon, lat]) => ({
-        latitude: lat,
-        longitude: lon,
-      }));
-      const id = `${idBase ?? polylines.length}_${idx}`;
-      polylines.push({
-        id,
-        depthM,
-        coordinates: coords,
-      });
-
-      if (
-        showLabels &&
-        labels.length < 35 &&
-        depthM > 0 &&
-        depthM % 3 === 0 &&
-        coords.length >= 6
-      ) {
-        const mid = coords[Math.floor(coords.length / 2)];
-        labels.push({
-          id: `lbl_${id}`,
-          depthFt: Math.round(depthM * 3.28084),
-          coordinate: mid,
-        });
-      }
+  try {
+    const res = await fetchWithTimeout(`${LIS_CONTOURS_URL}?${params.toString()}`, {
+      timeoutMs: 8000,
+      signal,
     });
-  }
+    if (!res.ok) return { polylines: [], labels: [] };
 
-  return { polylines, labels };
+    const json = (await res.json()) as { features?: ArcGisFeature[] };
+    const features = json?.features ?? [];
+
+    const polylines: ContourPolyline[] = [];
+    const labels: ContourLabel[] = [];
+    const showLabels = region.latitudeDelta <= 0.14;
+
+    for (const feat of features) {
+      const idBase = feat.attributes?.OBJECTID;
+      const depthM = feat.attributes?.DEPTH_M ?? 0;
+      const paths = feat.geometry?.paths ?? [];
+
+      paths.forEach((path, idx) => {
+        if (path.length < 2) return;
+        const coords = path.map(([lon, lat]) => ({
+          latitude: lat,
+          longitude: lon,
+        }));
+        const id = `${idBase ?? polylines.length}_${idx}`;
+        polylines.push({
+          id,
+          depthM,
+          coordinates: coords,
+        });
+
+        if (
+          showLabels &&
+          labels.length < 35 &&
+          depthM > 0 &&
+          depthM % 3 === 0 &&
+          coords.length >= 6
+        ) {
+          const mid = coords[Math.floor(coords.length / 2)];
+          labels.push({
+            id: `lbl_${id}`,
+            depthFt: Math.round(depthM * 3.28084),
+            coordinate: mid,
+          });
+        }
+      });
+    }
+
+    return { polylines, labels };
+  } catch {
+    return { polylines: [], labels: [] };
+  }
 }

@@ -1,4 +1,5 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { kvStore } from './kvStore';
+import { fetchWithTimeout, parseNoaaTimeMs } from './netUtils';
 
 const CURRENTS_CACHE_KEY = 'tideline:currents:v2';
 const PREDICTIONS_BASE_URL = 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter';
@@ -72,27 +73,19 @@ function formatYyyyMmDd(date: Date): string {
   return `${y}${m}${d}`;
 }
 
-function parseNoaaTimeMs(timeStr: string): number {
-  const ms = new Date(timeStr.replace(' ', 'T')).getTime();
-  return Number.isFinite(ms) ? ms : NaN;
-}
-
 async function fetchStationCurrents(
   station: CurrentStationDef,
   beginDate: string,
   endDate: string
 ): Promise<StationCurrentForecast | null> {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
     const binParam = station.bin ? `&bin=${station.bin}` : '';
     const url =
       `${PREDICTIONS_BASE_URL}?begin_date=${beginDate}&end_date=${endDate}` +
       `&station=${encodeURIComponent(station.id)}${binParam}` +
       `&product=currents_predictions&time_zone=lst_ldt&units=english&format=json`;
 
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
+    const res = await fetchWithTimeout(url, { timeoutMs: 7000 });
     if (!res.ok) return null;
 
     const json = (await res.json()) as {
@@ -129,7 +122,7 @@ async function fetchStationCurrents(
 
 export async function getCachedCurrents(): Promise<CachedCurrentsBundle | null> {
   try {
-    const raw = await AsyncStorage.getItem(CURRENTS_CACHE_KEY);
+    const raw = await kvStore.getItem(CURRENTS_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedCurrentsBundle;
     return Array.isArray(parsed?.stations) ? parsed : null;
@@ -141,8 +134,14 @@ export async function getCachedCurrents(): Promise<CachedCurrentsBundle | null> 
 export async function refreshLisCurrents(): Promise<CachedCurrentsBundle | null> {
   const cached = await getCachedCurrents();
   if (cached?.fetchedAt) {
-    const ageMs = Date.now() - new Date(cached.fetchedAt).getTime();
-    if (ageMs < 6 * 60 * 60 * 1000 && cached.stations.length > 0) {
+    const fetchedMs = new Date(cached.fetchedAt).getTime();
+    const ageMs = Date.now() - fetchedMs;
+    if (
+      Number.isFinite(fetchedMs) &&
+      ageMs >= 0 &&
+      ageMs < 6 * 60 * 60 * 1000 &&
+      cached.stations.length > 0
+    ) {
       return cached;
     }
   }
@@ -163,7 +162,7 @@ export async function refreshLisCurrents(): Promise<CachedCurrentsBundle | null>
     stations: valid,
     fetchedAt: new Date().toISOString(),
   };
-  await AsyncStorage.setItem(CURRENTS_CACHE_KEY, JSON.stringify(bundle)).catch(() => {});
+  await kvStore.setItem(CURRENTS_CACHE_KEY, JSON.stringify(bundle)).catch(() => {});
   return bundle;
 }
 

@@ -1,5 +1,6 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { WeatherCondition } from '../types/fishing';
+import { kvStore } from './kvStore';
+import { fetchWithTimeout } from './netUtils';
 
 const TIDES_CACHE_KEY = 'tideline:tides:v1';
 const FORECAST_CACHE_KEY = 'tideline:forecast:v1';
@@ -115,17 +116,11 @@ function formatYyyyMmDd(date: Date): string {
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
+  const res = await fetchWithTimeout(url, { timeoutMs });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
   }
+  return (await res.json()) as T;
 }
 
 async function getTideStations(): Promise<NoaaStation[]> {
@@ -177,7 +172,7 @@ function findNearestStation(
  */
 export async function getCachedTides(): Promise<TideForecast | null> {
   try {
-    const raw = await AsyncStorage.getItem(TIDES_CACHE_KEY);
+    const raw = await kvStore.getItem(TIDES_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TideForecast;
     if (!parsed?.stationName || !Array.isArray(parsed?.predictions)) {
@@ -197,6 +192,10 @@ export async function refreshTides(
   lat: number,
   lon: number
 ): Promise<RefreshTidesResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    const cached = await getCachedTides();
+    return { forecast: cached, fromCache: true, error: 'Invalid coordinates.' };
+  }
   try {
     const stations = await getTideStations();
     const { station, distanceMiles } = findNearestStation(stations, lat, lon);
@@ -239,7 +238,7 @@ export async function refreshTides(
       fetchedAt: new Date().toISOString(),
     };
 
-    await AsyncStorage.setItem(TIDES_CACHE_KEY, JSON.stringify(forecast));
+    await kvStore.setItem(TIDES_CACHE_KEY, JSON.stringify(forecast)).catch(() => {});
     return { forecast, fromCache: false };
   } catch (err) {
     const cached = await getCachedTides();
@@ -294,7 +293,7 @@ function mapWmoCodeToWeather(code: number, windMph: number): WeatherCondition {
  */
 export async function getCachedForecast(): Promise<ForecastSnapshot | null> {
   try {
-    const raw = await AsyncStorage.getItem(FORECAST_CACHE_KEY);
+    const raw = await kvStore.getItem(FORECAST_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ForecastSnapshot;
     if (
@@ -317,6 +316,10 @@ export async function refreshForecast(
   lat: number,
   lon: number
 ): Promise<RefreshForecastResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    const cached = await getCachedForecast();
+    return { forecast: cached, fromCache: true, error: 'Invalid coordinates.' };
+  }
   try {
     const url =
       `${OPEN_METEO_BASE_URL}?latitude=${lat}&longitude=${lon}` +
@@ -370,7 +373,7 @@ export async function refreshForecast(
       fetchedAt: new Date().toISOString(),
     };
 
-    await AsyncStorage.setItem(FORECAST_CACHE_KEY, JSON.stringify(forecast));
+    await kvStore.setItem(FORECAST_CACHE_KEY, JSON.stringify(forecast)).catch(() => {});
     return { forecast, fromCache: false };
   } catch (err) {
     const cached = await getCachedForecast();

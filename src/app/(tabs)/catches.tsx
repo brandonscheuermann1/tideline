@@ -16,6 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChipSelector } from '../../components/ChipSelector';
 import { buildCsvExport, buildJsonExport, useFishing } from '../../context/FishingContext';
 import { formatCoords } from '../../services/locationWeather';
@@ -31,7 +32,9 @@ import {
 } from '../../types/fishing';
 
 function formatCatchDate(iso: string): string {
+  if (!iso) return 'Unknown date';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Unknown date';
   return d.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -88,6 +91,7 @@ function getTopCount(values: (string | undefined)[]): TopCount | null {
 }
 
 export default function CatchesScreen() {
+  const insets = useSafeAreaInsets();
   const { catches, spots, conditions, updateCatch, deleteCatch, clearDemoData } =
     useFishing();
   const [query, setQuery] = useState('');
@@ -346,15 +350,21 @@ export default function CatchesScreen() {
       {/* Stats Row */}
       <View style={[styles.statsRow, Platform.OS === 'web' && styles.webCentered]}>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>{stats.total}</Text>
+          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+            {stats.total}
+          </Text>
           <Text style={styles.statLabel}>Catches</Text>
         </View>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>{stats.personalBest}</Text>
+          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+            {stats.personalBest}
+          </Text>
           <Text style={styles.statLabel}>Heaviest</Text>
         </View>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>{stats.speciesCount}</Text>
+          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+            {stats.speciesCount}
+          </Text>
           <Text style={styles.statLabel}>Species</Text>
         </View>
       </View>
@@ -575,7 +585,7 @@ export default function CatchesScreen() {
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <View
             style={[
@@ -585,8 +595,14 @@ export default function CatchesScreen() {
           >
             {selectedCatch && (
               <ScrollView
-                contentContainerStyle={styles.modalContent}
+                contentContainerStyle={[
+                  styles.modalContent,
+                  Platform.OS !== 'web' && {
+                    paddingBottom: Math.max(24, insets.bottom + 12),
+                  },
+                ]}
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
               >
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>
@@ -964,6 +980,7 @@ const styles = StyleSheet.create({
   },
   searchWrap: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1292,7 +1309,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   detailItem: {
-    width: '48%',
+    flexBasis: '47%',
+    flexGrow: 1,
     backgroundColor: Colors.bg,
     borderRadius: 10,
     padding: 10,
