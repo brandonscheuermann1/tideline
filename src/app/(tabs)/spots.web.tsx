@@ -647,6 +647,7 @@ export default function SpotsWebScreen() {
         maxBounds: bounds,
         maxBoundsViscosity: 0.7,
         zoomControl: false,
+        preferCanvas: true,
         tap: false,
       } as import('leaflet').MapOptions & { tap?: boolean });
 
@@ -801,7 +802,13 @@ export default function SpotsWebScreen() {
       tileLayersRef.current = [];
 
       const addTile = (url: string, opacity = 1, maxZoom = 19) => {
-        const tl = L.tileLayer(url, { opacity, maxZoom }).addTo(map);
+        const tl = L.tileLayer(url, {
+          opacity,
+          maxZoom,
+          updateWhenIdle: true,
+          updateWhenZooming: false,
+          keepBuffer: 4,
+        }).addTo(map);
         tileLayersRef.current.push(tl);
       };
 
@@ -823,12 +830,23 @@ export default function SpotsWebScreen() {
         });
         const layer = new (BboxLayer as unknown as new (
           u: string,
-          o: { opacity: number; maxZoom: number; maxNativeZoom: number; tileSize: number }
+          o: {
+            opacity: number;
+            maxZoom: number;
+            maxNativeZoom: number;
+            tileSize: number;
+            updateWhenIdle: boolean;
+            updateWhenZooming: boolean;
+            keepBuffer: number;
+          }
         ) => import('leaflet').TileLayer)('', {
           opacity,
           maxZoom,
           maxNativeZoom,
           tileSize: 256,
+          updateWhenIdle: true,
+          updateWhenZooming: false,
+          keepBuffer: 4,
         }).addTo(map);
         tileLayersRef.current.push(layer);
       };
@@ -840,7 +858,6 @@ export default function SpotsWebScreen() {
           19
         );
         addMercatorBboxLayer(NOAA_BAG_RELIEF_URL, 0.85, 19, 16);
-        addMercatorBboxLayer(NOAA_MCS_BUOYS_HAZARDS_URL, 0.85, 19, 15);
       } else if (chartMode === 'hybrid') {
         addTile(
           'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',

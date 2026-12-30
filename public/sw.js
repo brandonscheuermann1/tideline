@@ -1,6 +1,6 @@
 const APP_CACHE = 'tideline-app-v2';
 const TILE_CACHE = 'tideline-tiles-v1';
-const MAX_CACHED_TILES = 600;
+const MAX_CACHED_TILES = 2500;
 
 const TILE_HOSTS = [
   'gis.ngdc.noaa.gov',
