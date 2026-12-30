@@ -33,6 +33,38 @@ export default function RootLayout() {
       document.head.appendChild(meta);
     }
 
+    let statusMeta = document.querySelector(
+      'meta[name="apple-mobile-web-app-status-bar-style"]'
+    ) as HTMLMetaElement | null;
+    if (!statusMeta) {
+      statusMeta = document.createElement('meta');
+      statusMeta.name = 'apple-mobile-web-app-status-bar-style';
+      document.head.appendChild(statusMeta);
+    }
+    statusMeta.content = 'black-translucent';
+
+    let themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+    if (!themeMeta) {
+      themeMeta = document.createElement('meta');
+      themeMeta.name = 'theme-color';
+      document.head.appendChild(themeMeta);
+    }
+    themeMeta.content = Colors.surface;
+
+    const viewportMeta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+    if (viewportMeta && !viewportMeta.content.includes('viewport-fit=cover')) {
+      viewportMeta.content = `${viewportMeta.content}, viewport-fit=cover`;
+    }
+
+    document.documentElement.style.backgroundColor = Colors.surface;
+    document.body.style.backgroundColor = Colors.bg;
+    const isStandalone =
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      window.matchMedia?.('(display-mode: standalone)').matches;
+    if (isStandalone) {
+      document.body.style.paddingTop = 'env(safe-area-inset-top, 0px)';
+    }
+
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
