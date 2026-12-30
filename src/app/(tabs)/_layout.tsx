@@ -5,6 +5,12 @@ import { Platform } from 'react-native';
 import { Colors } from '../../theme/colors';
 
 export default function TabsLayout() {
+  const isWebStandalone =
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    ((window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches));
+
   return (
     <Tabs
       screenOptions={{
@@ -21,24 +27,14 @@ export default function TabsLayout() {
         sceneStyle: {
           backgroundColor: Colors.bg,
         },
-        tabBarStyle:
-          Platform.OS === 'web'
-            ? ({
-                backgroundColor: Colors.surface,
-                borderTopColor: Colors.border,
-                borderTopWidth: 1,
-                height: 'calc(64px + env(safe-area-inset-bottom, 0px))',
-                paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
-                paddingTop: 8,
-              } as unknown as Record<string, unknown>)
-            : {
-                backgroundColor: Colors.surface,
-                borderTopColor: Colors.border,
-                borderTopWidth: 1,
-                height: Platform.OS === 'ios' ? 84 : 66,
-                paddingBottom: Platform.OS === 'ios' ? 24 : 10,
-                paddingTop: 8,
-              },
+        tabBarStyle: {
+          backgroundColor: Colors.surface,
+          borderTopColor: Colors.border,
+          borderTopWidth: 1,
+          height: Platform.OS === 'ios' || isWebStandalone ? 84 : 66,
+          paddingBottom: Platform.OS === 'ios' || isWebStandalone ? 24 : 10,
+          paddingTop: 8,
+        },
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,
         tabBarLabelStyle: {

@@ -1,13 +1,14 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavDisclaimerModal } from '../components/NavDisclaimerModal';
 import { FishingProvider } from '../context/FishingContext';
 import { Colors } from '../theme/colors';
 
 export default function RootLayout() {
+  const [webStandalone, setWebStandalone] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
 
@@ -58,12 +59,11 @@ export default function RootLayout() {
 
     document.documentElement.style.backgroundColor = Colors.surface;
     document.body.style.backgroundColor = Colors.bg;
+    document.body.style.paddingTop = '0px';
     const isStandalone =
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
       window.matchMedia?.('(display-mode: standalone)').matches;
-    if (isStandalone) {
-      document.body.style.paddingTop = 'env(safe-area-inset-top, 0px)';
-    }
+    setWebStandalone(Boolean(isStandalone));
 
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -71,18 +71,28 @@ export default function RootLayout() {
   }, []);
   return (
     <SafeAreaProvider>
-      <FishingProvider>
-        <StatusBar style="light" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: Colors.bg },
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        </Stack>
-        <NavDisclaimerModal />
-      </FishingProvider>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: Colors.surface,
+          ...(Platform.OS === 'web' && webStandalone
+            ? ({ paddingTop: 'env(safe-area-inset-top, 0px)' } as Record<string, unknown>)
+            : null),
+        }}
+      >
+        <FishingProvider>
+          <StatusBar style="light" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: Colors.bg },
+            }}
+          >
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          </Stack>
+          <NavDisclaimerModal />
+        </FishingProvider>
+      </View>
     </SafeAreaProvider>
   );
 }
