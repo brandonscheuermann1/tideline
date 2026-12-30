@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavDisclaimerModal } from '../components/NavDisclaimerModal';
 import { FishingProvider } from '../context/FishingContext';
@@ -9,6 +9,22 @@ import { Colors } from '../theme/colors';
 
 export default function RootLayout() {
   const [webStandalone, setWebStandalone] = useState(false);
+  const [showWebSplash, setShowWebSplash] = useState(Platform.OS === 'web');
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const timer = setTimeout(() => {
+      Animated.timing(splashOpacity, {
+        toValue: 0,
+        duration: 260,
+        useNativeDriver: true,
+      }).start(() => {
+        setShowWebSplash(false);
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [splashOpacity]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
 
@@ -145,8 +161,53 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           </Stack>
           <NavDisclaimerModal />
+          {Platform.OS === 'web' && showWebSplash && (
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.webSplashOverlay, { opacity: splashOpacity }]}
+            >
+              <Image
+                source={require('../../assets/icon.png')}
+                style={styles.webSplashIcon}
+                resizeMode="contain"
+              />
+              <Text style={styles.webSplashTitle}>TideLine</Text>
+              <Text style={styles.webSplashSub}>Long Island Sound Fishing</Text>
+            </Animated.View>
+          )}
         </FishingProvider>
       </View>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  webSplashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: Colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 9999,
+    gap: 10,
+  },
+  webSplashIcon: {
+    width: 112,
+    height: 112,
+    borderRadius: 24,
+  },
+  webSplashTitle: {
+    color: Colors.text,
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  webSplashSub: {
+    color: Colors.primary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});
